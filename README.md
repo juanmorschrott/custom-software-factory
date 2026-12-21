@@ -99,7 +99,7 @@ The factory works best on repositories that describe themselves:
 
 - **`AGENTS.md`** at the root: services, how to build and test each one, conventions. Both agents read it first.
 - **CI** on pull requests. It is the factory's verifier: it runs what the agent cannot run locally (for example Testcontainers integration tests), and its failures go back to the agent.
-- **A toolchain in the image**: the implementer runs the project's checks inside the factory container. The `Dockerfile` ships Java 25 and Node 24; adjust the *Target toolchain* section for your stack.
+- **A toolchain in the image**: the implementer runs the project's checks inside the factory container. The `Dockerfile` ships Java 25 and Node 24; see [pointing the factory at another repository](docs/operations.md#point-it-at-another-repository).
 
 Fittingly, those first two can be the factory's first two tickets.
 
@@ -115,57 +115,22 @@ docker compose run --rm orchestrator \
 
 ## Configuration
 
-```yaml
-tracker:
-  kind: linear                 # linear | jira
-  trigger_label: factory
-  states:
-    needs_approval: "label:factory-needs-approval"
-    approved: "label:factory-approved"
-    in_progress: "In Progress"
-    # ...
-  linear:
-    api_key: ${LINEAR_API_KEY}
-    team: JUA
-
-target:
-  repo: juanmorschrott/api-rest
-  base_branch: master
-  github_token: ${GITHUB_TOKEN}
-
-ci:
-  wait: true                   # hand over to review only when CI is green
-  max_fix_attempts: 2          # implementer retries on red CI
-
-agents:
-  triage:      { model: claude-sonnet-5-5, max_turns: 30, max_budget_usd: 1.00 }
-  implementer: { model: claude-sonnet-5-5, max_turns: 80, max_budget_usd: 5.00 }
-```
-
-`${VAR}` values are read from the environment. See [`config.yaml`](config.yaml) for the full file.
+Everything lives in [`config.yaml`](config.yaml): the tracker and how factory states map to it, the target repository, CI behaviour, the sandbox, and each agent's model and limits. Secrets come from `.env`. The full reference is in [docs/operations.md](docs/operations.md#configuration).
 
 ## Security model
 
-Agents read untrusted input (tickets, the target's code, CI logs), so the implementer is treated as potentially hostile. Each layer below is enforced by code or the OS, not by the prompt.
+Agents read untrusted input (tickets, the target's code, CI logs), so the implementer is treated as potentially hostile, and no defence relies on the prompt:
 
-| Layer | What it stops |
-|---|---|
-| **OS sandbox** (bubblewrap, via the Agent SDK) for every shell command of the implementer | Its own process tree, so the orchestrator's environment and tokens are out of reach; no Anthropic key; network only to the registries in `sandbox.allowed_domains`, never GitHub; writes only to the checkout and build caches. Fails closed and has no per-command opt-out. |
-| **Guard hook** (`PreToolUse`) for file tools | Reading or writing outside the checkout; writing to `.git`. Also a first, cheap filter for `git push`, `curl` and similar. |
-| **Read-only `.git`**, and the factory's git runs with hooks and fsmonitor disabled | Code planted in the checkout running later with the factory's privileges. |
-| **Secret scan of every diff** (gitleaks) before the factory pushes | A secret in the agent's changes reaching the remote, possibly a public one, before human review. On a finding nothing is pushed and the ticket goes back to a human. |
-| **Scrubbed environment** and per-command git credentials | Tracker, GitHub and database secrets reaching the agent process; the token being written to a checkout. |
-| **Least privilege per agent** | Triage has read-only tools; only the orchestrator writes to the tracker and GitHub. |
+- Every shell command runs in an **OS sandbox** (bubblewrap, via the Agent SDK): no view of the orchestrator or its tokens, network only to package registries, writes only to the checkout.
+- A **guard hook** keeps file tools inside the checkout, and `.git` is read-only, so nothing planted there runs with the factory's privileges.
+- **gitleaks scans every diff** before the factory pushes it.
+- Secrets never reach the agent's environment or a checkout.
 
-`scripts/sandbox_probe.py` checks this against a live agent: it attempts each attack and confirms the target still builds.
+[docs/security.md](docs/security.md) has the threat model, how each layer works, and `scripts/sandbox_probe.py`, which attacks a live agent to verify them.
 
-```bash
-docker compose run --rm -v "$PWD/scripts:/app/scripts:ro" orchestrator python scripts/sandbox_probe.py --builds
-```
+## Documentation
 
-The sandbox needs user namespaces, so the orchestrator container runs with Docker's default seccomp profile plus the namespace syscalls (`docker/seccomp-agent-sandbox.json`), not unconfined. For a new target stack, add its registries to `sandbox.allowed_domains` and its caches to `sandbox.writable_paths`. Java ignores proxy variables, so `docker/mavenrc` points Maven at the sandbox proxy. Run `factory try` inside the container too: outside it, without bubblewrap, the implementer refuses to start.
-
-Settings and hooks from the target repository are never loaded. Not covered yet: a disposable container per run.
+[Architecture](docs/architecture.md) · [Security](docs/security.md) · [Operations](docs/operations.md): design decisions, the security model in depth, configuration reference, adapting the factory to another repository, and troubleshooting.
 
 ## Development
 
