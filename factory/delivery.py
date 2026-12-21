@@ -99,10 +99,16 @@ class Delivery:
         pr_url = await self._github.open_pull_request(
             branch=branch_name(ticket.id),
             base=self._workspace.base_branch,
-            title=f"{result.pr_title} ({ticket.id})",
+            title=pr_title(ticket, result),
             body=render_pr_body(ticket, result),
         )
         return Implementation(result, run, pr_url)
+
+
+def pr_title(ticket: Ticket, result: ImplementationResult) -> str:
+    """The agent's title, with the ticket id once (agents sometimes add it themselves)."""
+    title = result.pr_title.strip()
+    return title if ticket.id in title else f"{title} ({ticket.id})"
 
 
 def render_failures(ci: CiStatus) -> str:

@@ -42,7 +42,9 @@ contradicts the code, or cannot be done safely. Write in English.
 
 class ImplementationResult(BaseModel):
     status: Literal["done", "blocked"]
-    pr_title: str = Field(description="Imperative, under 70 characters")
+    pr_title: str = Field(
+        description="Imperative, under 70 characters, without the ticket id (the factory adds it)"
+    )
     summary: str = Field(description="What changed and why, one paragraph")
     changes: list[str] = Field(description="One line per notable change, with paths")
     verification: list[str] = Field(description="Each check run and its outcome")

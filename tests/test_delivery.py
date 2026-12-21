@@ -4,7 +4,7 @@ from typing import cast
 import pytest
 
 from factory.config import AgentConfig, CiConfig
-from factory.delivery import Delivery, render_failures
+from factory.delivery import Delivery, pr_title, render_failures
 from factory.github import CiStatus, FailedCheck, GitHub, PullRequest
 from factory.models import Ticket
 from factory.secret_scan import SecretInDiff
@@ -159,3 +159,10 @@ async def test_without_github_there_is_no_pull_request():
 def test_render_failures_without_a_log():
     text = render_failures(CiStatus("failure", 1, [FailedCheck("lint", "u")]))
     assert "(no log)" in text
+
+
+def test_pr_title_carries_the_ticket_id_once():
+    plain = implementation().result
+    tagged = plain.model_copy(update={"pr_title": "Paginate hotels (JUA-9)"})
+    assert pr_title(TICKET, plain) == "Add health endpoint (JUA-9)"
+    assert pr_title(TICKET, tagged) == "Paginate hotels (JUA-9)"
