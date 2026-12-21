@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from factory.agents.implementer import ImplementationResult
 from factory.agents.triage import TriageResult
+from factory.delivery import Implementation
 from factory.models import Comment, FactoryState, Ticket
 from factory.store import AgentRun
 
@@ -67,3 +69,33 @@ class FakeTriage:
         return result, AgentRun(
             tracker="fake", ticket_id=ticket.id, agent="triage", ok=True, cost_usd=0.01
         )
+
+
+def implementation(status="done", pr_url="https://github.com/o/r/pull/1") -> Implementation:
+    result = ImplementationResult(
+        status=status,
+        pr_title="Add health endpoint",
+        summary="Adds GET /health",
+        changes=["api/Health.java: new endpoint"],
+        verification=["mvn test: passed"],
+        blocked_reason="spec contradicts the code" if status == "blocked" else "",
+    )
+    run = AgentRun(tracker="fake", ticket_id="1", agent="implementer", ok=True)
+    return Implementation(result, run, pr_url if status == "done" else None)
+
+
+class FakeDelivery:
+    def __init__(self, *outcomes, review=None):
+        self.outcomes = list(outcomes)
+        self.review = review
+        self.implemented: list[str] = []
+
+    async def implement(self, ticket, comments):
+        self.implemented.append(ticket.id)
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    async def review_state(self, ticket):
+        return self.review

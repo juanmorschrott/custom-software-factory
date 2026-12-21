@@ -43,6 +43,15 @@ class TrackerConfig(BaseModel):
         return self
 
 
+class TargetConfig(BaseModel):
+    """The repository the factory works on. Any stack: it describes itself in AGENTS.md."""
+
+    repo: str = Field(description="GitHub owner/name, e.g. acme/api")
+    base_branch: str = "main"
+    github_token: str = Field(default="", description="Needed to push branches and open PRs")
+    workspaces: str = Field(default=".workspaces", description="Where checkouts are kept")
+
+
 class AgentConfig(BaseModel):
     model: str = "claude-sonnet-5-5"
     max_turns: int = 10
@@ -52,6 +61,7 @@ class AgentConfig(BaseModel):
 class FactoryConfig(BaseModel):
     poll_interval_seconds: int = 15
     tracker: TrackerConfig
+    target: TargetConfig
     agents: dict[str, AgentConfig] = Field(default_factory=dict)
     database_url: str | None = None
 
@@ -77,4 +87,7 @@ def load_config(path: str | Path | None = None) -> FactoryConfig:
         if tracker.get("kind") != kind:
             tracker.pop(kind, None)
     data.setdefault("database_url", os.environ.get("DATABASE_URL"))
+    target = data.get("target") or {}
+    if not target.get("workspaces"):
+        target.pop("workspaces", None)
     return FactoryConfig.model_validate(data)

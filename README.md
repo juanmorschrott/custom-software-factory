@@ -2,42 +2,46 @@
 
 A minimal, working AI software factory: tickets go in, reviewed pull requests come out.
 
-Built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), it watches your issue tracker (**Linear** or **Jira Cloud**), lets AI agents do the work and keeps humans in control of every decision that matters. Deliberately small: a proof of concept you can read in an afternoon.
+Built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), it watches your issue tracker (**Linear** or **Jira Cloud**), lets AI agents triage and implement the work on **any GitHub repository**, and keeps humans in control of every decision that matters. Deliberately small: a proof of concept you can read in an afternoon.
 
 ## Principles
 
-- **Deterministic orchestration.** Agents think and return structured results; only plain code moves tickets and posts comments.
-- **Humans approve.** Nothing is built without an explicit human decision in the tracker.
-- **Least privilege.** Each agent gets only the tools it needs. The triage agent can read tickets, nothing else.
-- **Tracker-agnostic.** One small adapter interface; Linear and Jira are interchangeable through configuration.
+- **Deterministic orchestration.** Agents think and return structured results; only plain code moves tickets, commits, pushes and opens pull requests.
+- **Humans approve.** Nothing is built without an explicit decision in the tracker, and nothing is merged without a human review.
+- **Stack-agnostic.** The factory knows nothing about the target's language. It learns the project from the repository itself (`AGENTS.md`, `README`, the code).
+- **Least privilege.** Each agent gets only the tools it needs, confined to its own checkout.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     T[("Linear / Jira")]
+    G[("GitHub<br/>target repo")]
     subgraph factory["Factory (docker compose)"]
         O["Orchestrator<br/>polling loop + state machine"]
-        A["Agents<br/>Claude Agent SDK"]
-        M["Tracker tools<br/>in-process MCP, read-only"]
+        TR["Triage agent<br/>read-only"]
+        IM["Implementer agent<br/>edits + runs checks"]
+        W["Workspaces<br/>git checkouts"]
         DB[("Postgres<br/>runs and transitions")]
     end
 
     O -- "poll, comment, transition" --> T
-    O -- "ticket" --> A
-    A -- "structured result" --> O
-    A --> M
-    M -- "read" --> T
+    O --> TR & IM
+    TR -- "spec" --> O
+    IM -- "result" --> O
+    TR & IM --> W
+    O -- "push branch, open PR" --> G
+    W -- "clone" --> G
     O --> DB
 ```
 
 | Component | Path | Responsibility |
 |---|---|---|
 | Orchestrator | `factory/orchestrator.py` | Polls the tracker, runs the state machine, retries with backoff |
-| Agents | `factory/agents/` | Claude Agent SDK runs with a JSON-schema output, turn and budget limits |
+| Agents | `factory/agents/` | Triage and implementer: Claude Agent SDK runs with JSON-schema output, turn and budget limits |
+| Guard rails | `factory/agents/runner.py` | Confines file tools to the checkout, blocks publishing from the shell, scrubs secrets |
+| Delivery | `factory/delivery.py`, `workspace.py`, `github.py` | Fresh checkout per ticket, commit and push, pull request |
 | Tracker adapters | `factory/trackers/` | `TrackerAdapter` protocol with Linear (GraphQL) and Jira Cloud (REST) implementations |
-| State mapping | `factory/trackers/mapping.py` | Maps factory states to workflow states or labels |
-| Agent tools | `factory/tools/` | Read-only tracker tools exposed to agents as an in-process MCP server |
 | Store | `factory/store.py` | Agent runs (cost, turns, output) and state transitions |
 
 ## Ticket lifecycle
@@ -53,24 +57,26 @@ stateDiagram-v2
     NeedsInfo --> NeedsApproval: human replies, triage again
     NeedsApproval --> Approved: human
     NeedsApproval --> Rejected: human
-    Approved --> InProgress: implementer
-    InProgress --> InReview: pull request
-    InReview --> Done: human merges
+    Approved --> InProgress: implementer starts
+    InProgress --> InReview: pull request opened
+    InProgress --> NeedsInfo: implementer blocked
+    InReview --> Done: PR merged
+    InReview --> NeedsApproval: PR closed unmerged
     Rejected --> [*]
     Done --> [*]
 ```
 
-Each factory state lives in the tracker either as a **workflow state** (`"In Progress"`) or as a **label** (`"label:factory-approved"`). By default, the human gates use labels and the work states reuse the team's existing workflow, so no workflow changes are needed to get started.
+Each factory state lives in the tracker either as a **workflow state** (`"In Progress"`) or as a **label** (`"label:factory-approved"`). By default the human gates use labels and the work states reuse the team's existing workflow, so no workflow changes are needed.
 
 ## Quick start
 
-Requirements: Docker, an Anthropic API key, and a Linear or Jira Cloud account.
+Requirements: Docker, an Anthropic API key, a Linear or Jira Cloud account, and a GitHub repository to work on.
 
 ```bash
-cp .env.example .env          # set ANTHROPIC_API_KEY and your tracker credentials
+cp .env.example .env          # ANTHROPIC_API_KEY, tracker credentials, GITHUB_TOKEN
 ```
 
-Edit `config.yaml`: set `tracker.kind` (`linear` or `jira`), your team or project key, and the names of your workflow states. Then check the tracker and start the factory:
+In `config.yaml`, set the tracker (`linear` or `jira`, team or project key, state names) and the target repository. Then check the tracker and start the factory:
 
 ```bash
 docker compose run --rm orchestrator factory setup --fix   # validates states, creates missing labels
@@ -78,7 +84,26 @@ docker compose up -d --build
 docker compose logs -f orchestrator
 ```
 
-Create a ticket with the `factory` label. Within one polling interval the triage agent posts a spec (or clarifying questions) and the ticket waits for approval. Approve by replacing the `factory-needs-approval` label with `factory-approved`.
+Create a ticket with the `factory` label. The triage agent reads the repository and posts a spec. Replace `factory-needs-approval` with `factory-approved` and the implementer opens a pull request.
+
+### Preparing a target repository
+
+The factory works best on repositories that describe themselves:
+
+- **`AGENTS.md`** at the root: services, how to build and test each one, conventions. Both agents read it first.
+- **CI** on pull requests, so every factory PR is validated independently of the agent's own checks.
+- **A toolchain in the image**: the implementer runs the project's checks inside the factory container. The `Dockerfile` ships Java 25 and Node 24; adjust the *Target toolchain* section for your stack.
+
+Fittingly, those first two can be the factory's first two tickets.
+
+### Trying an agent offline
+
+`factory try` runs one agent against the target repository without touching the tracker or GitHub. The checkout is left in `.workspaces/` for inspection.
+
+```bash
+uv run factory try triage    --title "Add a health endpoint" --body "..."
+uv run factory try implement --title "Add a health endpoint" --spec spec.md
+```
 
 ## Configuration
 
@@ -93,32 +118,46 @@ tracker:
     # ...
   linear:
     api_key: ${LINEAR_API_KEY}
-    team: ENG
+    team: JUA
+
+target:
+  repo: juanmorschrott/api-rest
+  base_branch: master
+  github_token: ${GITHUB_TOKEN}
 
 agents:
-  triage:
-    model: claude-sonnet-5-5
-    max_turns: 10
-    max_budget_usd: 0.50
+  triage:      { model: claude-sonnet-5-5, max_turns: 30, max_budget_usd: 1.00 }
+  implementer: { model: claude-sonnet-5-5, max_turns: 80, max_budget_usd: 5.00 }
 ```
 
 `${VAR}` values are read from the environment. See [`config.yaml`](config.yaml) for the full file.
+
+## Security model
+
+This is an MVP; the boundaries are explicit rather than airtight.
+
+- **Triage** has read-only tools (`Read`, `Glob`, `Grep`) and read-only tracker tools.
+- **Implementer** can edit files and run shell commands, but only inside its checkout. A `PreToolUse` hook denies file access outside it and blocks `git push`, `curl` and similar. This is a seatbelt, not a sandbox.
+- Tracker, GitHub and database credentials are removed from the agents' environment, and the GitHub token is never written to a checkout. The Anthropic key stays, because the agent needs it.
+- Settings and hooks from the target repository are never loaded.
+- For untrusted tickets or repositories, run each implementation in its own disposable container with no credentials. That is the natural next step.
 
 ## Development
 
 ```bash
 uv sync
-uv run pytest                          # tests use fake trackers and agents: no network, no tokens
+uv run pytest                          # fake trackers and agents, local git: no network, no tokens
 uv run ruff check . && uv run ruff format .
-uv run factory once -v                 # run a single polling cycle locally
+uv run factory once -v                 # one polling cycle
 ```
 
 Supporting a new tracker means implementing the seven methods of `TrackerAdapter` in `factory/trackers/base.py`.
 
 ## Roadmap
 
-- [x] Orchestrator, triage agent, Linear and Jira adapters
-- [ ] Target monorepo template: React web app, FastAPI API, conventions in `CLAUDE.md`
-- [ ] Implementer agent: isolated container, branch, tests, pull request
+- [x] Orchestrator, Linear and Jira adapters
+- [x] Triage agent that reads the target repository
+- [x] Implementer agent: fresh checkout, checks, branch and pull request
 - [ ] Reviewer agent
+- [ ] One disposable container per implementation
 - [ ] Webhooks instead of polling

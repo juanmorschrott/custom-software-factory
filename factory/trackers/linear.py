@@ -30,7 +30,7 @@ query Poll($team: String!, $label: String!) {
   issues(first: 50, filter: {
     team: { key: { eq: $team } }
     labels: { some: { name: { eq: $label } } }
-    state: { type: { nin: ["completed", "canceled"] } }
+    state: { type: { nin: ["completed", "canceled", "duplicate"] } }
   }) { nodes { ...IssueFields } }
 }"""
 )

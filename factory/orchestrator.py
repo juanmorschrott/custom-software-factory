@@ -4,9 +4,13 @@ The orchestrator is deterministic: it decides every state change and every
 comment the factory posts. Agents only do the thinking and return structured
 results; they never move tickets themselves.
 
-    NEW ──triage──► NEEDS_APPROVAL ──human──► APPROVED ──► IN_PROGRESS ──► IN_REVIEW ──► DONE
-     ▲    └──────► NEEDS_INFO                   (phase 3: implementer / reviewer)
-     └── human answers in a comment ──┘          human may set REJECTED at any point
+    NEW ─triage─► NEEDS_APPROVAL ─human─► APPROVED ─implementer─► IN_PROGRESS ─PR─► IN_REVIEW
+     ▲    └─────► NEEDS_INFO ◄─── implementer blocked                     merged ─► DONE
+     └─ human answers in a comment ─┘                       closed unmerged ─► NEEDS_APPROVAL
+
+Agent runs are awaited inline, one ticket at a time: simple and predictable for
+an MVP. If the process dies mid-implementation the ticket stays IN_PROGRESS;
+approve it again to retry.
 """
 
 from __future__ import annotations
@@ -16,8 +20,11 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from factory.agents.triage import TriageResult
+from factory.delivery import Implementation
+from factory.github import PrState
 from factory.models import Comment, FactoryState, Ticket
 from factory.store import AgentRun, Store
 from factory.trackers.base import TrackerAdapter
@@ -30,6 +37,15 @@ log = logging.getLogger(__name__)
 MARKER = "🏭 Software factory"
 
 TriageFn = Callable[[Ticket, list[Comment]], Awaitable[tuple[TriageResult, AgentRun]]]
+
+
+class DeliveryPort(Protocol):
+    """Turns an approved ticket into a pull request (see factory/delivery.py)."""
+
+    async def implement(self, ticket: Ticket, comments: list[Comment]) -> Implementation: ...
+
+    async def review_state(self, ticket: Ticket) -> PrState | None: ...
+
 
 MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = 60
@@ -46,9 +62,9 @@ class Orchestrator:
     tracker: TrackerAdapter
     store: Store
     triage: TriageFn
+    delivery: DeliveryPort
     poll_interval: int = 15
     _failures: dict[str, _Failures] = field(default_factory=dict)
-    _announced: set[tuple[str, FactoryState]] = field(default_factory=set)
 
     async def run_forever(self) -> None:
         log.info(
@@ -72,6 +88,7 @@ class Orchestrator:
             FactoryState.NEW: self._on_new,
             FactoryState.NEEDS_INFO: self._on_needs_info,
             FactoryState.APPROVED: self._on_approved,
+            FactoryState.IN_REVIEW: self._on_in_review,
         }.get(ticket.state)
         if handler is None:
             return  # waiting on a human, or a later phase
@@ -92,19 +109,42 @@ class Orchestrator:
         comments = await self.tracker.comments(ticket.id)
         if not _human_replied_after_factory(comments):
             return
-        log.info("#%s: human answered, re-running triage", ticket.id)
+        log.info("%s: human answered, re-running triage", ticket.id)
         await self._run_triage(ticket, comments)
 
     async def _on_approved(self, ticket: Ticket) -> None:
-        key = (ticket.id, FactoryState.APPROVED)
-        if key not in self._announced:
-            self._announced.add(key)
-            log.info("#%s approved: waiting for the implementer agent (phase 3)", ticket.id)
+        comments = await self.tracker.comments(ticket.id)
+        ticket = await self._move(ticket, FactoryState.IN_PROGRESS, "implementer started")
+        try:
+            impl = await self.delivery.implement(ticket, comments)
+        except Exception:
+            await self._move(ticket, FactoryState.APPROVED, "implementer failed: will retry")
+            raise
+        await self.store.record_run(impl.run)
+
+        if impl.pr_url:
+            await self.tracker.comment(ticket.id, render_pull_request(impl))
+            await self._move(ticket, FactoryState.IN_REVIEW, f"PR opened: {impl.pr_url}")
+        else:
+            await self.tracker.comment(ticket.id, render_blocked(impl))
+            await self._move(ticket, FactoryState.NEEDS_INFO, "implementer blocked")
+
+    async def _on_in_review(self, ticket: Ticket) -> None:
+        state = await self.delivery.review_state(ticket)
+        if state == "merged":
+            await self._move(ticket, FactoryState.DONE, "PR merged")
+        elif state == "closed":
+            await self.tracker.comment(
+                ticket.id,
+                f"**{MARKER}** · The pull request was closed without merging. Move the ticket "
+                "to **approved** to try again, or **rejected** to drop it.",
+            )
+            await self._move(ticket, FactoryState.NEEDS_APPROVAL, "PR closed unmerged")
 
     # --- steps ---------------------------------------------------------------
 
     async def _run_triage(self, ticket: Ticket, comments: list[Comment]) -> None:
-        log.info("#%s: triage '%s'", ticket.id, ticket.title)
+        log.info("%s: triage '%s'", ticket.id, ticket.title)
         result, run = await self.triage(ticket, comments)
         await self.store.record_run(run)
 
@@ -117,10 +157,11 @@ class Orchestrator:
                 ticket, FactoryState.NEEDS_APPROVAL, f"triage: recommends {result.recommendation}"
             )
 
-    async def _move(self, ticket: Ticket, dst: FactoryState, note: str) -> None:
+    async def _move(self, ticket: Ticket, dst: FactoryState, note: str) -> Ticket:
         await self.tracker.transition(ticket.id, dst)
         await self.store.record_transition(self.tracker.name, ticket.id, ticket.state, dst, note)
-        log.info("#%s: %s -> %s (%s)", ticket.id, ticket.state, dst, note)
+        log.info("%s: %s -> %s (%s)", ticket.id, ticket.state, dst, note)
+        return ticket.model_copy(update={"state": dst})
 
     # --- failure handling ----------------------------------------------------
 
@@ -135,7 +176,7 @@ class Orchestrator:
         failures.count += 1
         failures.retry_at = time.monotonic() + BACKOFF_SECONDS * failures.count
         log.exception(
-            "#%s failed in state %s (attempt %d/%d)",
+            "%s failed in state %s (attempt %d/%d)",
             ticket.id,
             ticket.state,
             failures.count,
@@ -194,3 +235,26 @@ def render_questions(result: TriageResult) -> str:
 
 ---
 _Answer in a comment and the factory will triage the ticket again._"""
+
+
+def render_pull_request(impl: Implementation) -> str:
+    changes = "\n".join(f"- {c}" for c in impl.result.changes)
+    return f"""## {MARKER} · pull request ready for review
+
+[{impl.result.pr_title}]({impl.pr_url})
+
+{impl.result.summary}
+
+{changes}
+
+---
+_A human reviews and merges. The ticket moves to done when the PR is merged._"""
+
+
+def render_blocked(impl: Implementation) -> str:
+    return f"""## {MARKER} · implementation blocked
+
+{impl.result.blocked_reason or impl.result.summary}
+
+---
+_Clarify in a comment: the factory will triage the ticket again._"""

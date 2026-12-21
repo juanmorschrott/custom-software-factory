@@ -25,8 +25,10 @@ services:
     environment:
       DATABASE_URL: postgresql://factory:factory@postgres:5432/factory
       FACTORY_CONFIG: /app/config.yaml
+      FACTORY_WORKSPACES: /workspaces
     volumes:
       - ./config.yaml:/app/config.yaml:ro
+      - workspaces:/workspaces
     depends_on:
       postgres:
         condition: service_healthy
@@ -34,3 +36,4 @@ services:
 
 volumes:
   postgres-data:
+  workspaces:

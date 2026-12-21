@@ -15,13 +15,13 @@ tracker:
     needs_approval: "label:factory-needs-approval"
     approved: "label:factory-approved"
     in_progress: "In Progress"
-    in_review: "In Review"
+    in_review: "label:factory-in-review"
     done: "Done"
     rejected: "Canceled"
 
   linear:
     api_key: ${LINEAR_API_KEY}
-    team: ENG              # team key: the prefix of ENG-123
+    team: JUA              # team key: the prefix of JUA-123
 
   jira:
     url: ${JIRA_URL}
@@ -29,8 +29,20 @@ tracker:
     api_token: ${JIRA_API_TOKEN}
     project: ENG           # project key
 
+# The repository the factory works on. Any stack: the factory learns it from
+# the repo's AGENTS.md / README, and the image ships the toolchain (Dockerfile).
+target:
+  repo: juanmorschrott/api-rest
+  base_branch: master
+  github_token: ${GITHUB_TOKEN}   # contents + pull requests (read/write) on that repo
+  workspaces: ${FACTORY_WORKSPACES}
+
 agents:
   triage:
     model: claude-sonnet-5-5
-    max_turns: 10
-    max_budget_usd: 0.50
+    max_turns: 30
+    max_budget_usd: 1.00
+  implementer:
+    model: claude-sonnet-5-5
+    max_turns: 80
+    max_budget_usd: 5.00
