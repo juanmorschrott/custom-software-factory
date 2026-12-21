@@ -1,3 +1,4 @@
+import dataclasses
 from datetime import UTC, datetime
 
 import pytest
@@ -12,18 +13,20 @@ class Answer(BaseModel):
     verdict: str
 
 
+SUCCESS = ResultMessage(
+    subtype="success",
+    duration_ms=1200,
+    duration_api_ms=1000,
+    is_error=False,
+    num_turns=3,
+    session_id="s",
+    total_cost_usd=0.02,
+    structured_output={"verdict": "ok"},
+)
+
+
 def result(**overrides):
-    fields = {
-        "subtype": "success",
-        "duration_ms": 1200,
-        "duration_api_ms": 1000,
-        "is_error": False,
-        "num_turns": 3,
-        "session_id": "s",
-        "total_cost_usd": 0.02,
-        "structured_output": {"verdict": "ok"},
-    }
-    return ResultMessage(**(fields | overrides))
+    return dataclasses.replace(SUCCESS, **overrides)
 
 
 @pytest.fixture

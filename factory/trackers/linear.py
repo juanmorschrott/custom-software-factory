@@ -12,11 +12,11 @@ import httpx
 
 from factory.config import TrackerConfig
 from factory.models import Comment, FactoryState, Ticket
-from factory.trackers.mapping import StateMapping
+from factory.trackers.mapping import StateMapping, Target
 
 ISSUE_FIELDS = """
 fragment IssueFields on Issue {
-  id identifier title description url updatedAt
+  id identifier title description url
   creator { name }
   state { name }
   labels { nodes { id name } }
@@ -141,63 +141,62 @@ class LinearTracker:
         names = [self._cfg.trigger_label, *self._mapping.status_labels]
         ctx = await self._gql(TRANSITION_CONTEXT, id=ticket_id, names=names)
         issue = ctx["issue"]
-        team_id = issue["team"]["id"]
 
-        labels = {n["name"]: n["id"] for n in issue["labels"]["nodes"]}
-        for name in target.remove_labels:
-            labels.pop(name, None)
-        if target.add_label:
-            usable = {
-                n["name"]: n["id"]
-                for n in ctx["issueLabels"]["nodes"]
-                if n["team"] is None or n["team"]["id"] == team_id
-            }
-            if target.add_label not in usable:
-                raise LinearError(f"label '{target.add_label}' missing: run `factory setup --fix`")
-            labels[target.add_label] = usable[target.add_label]
-
-        update: dict[str, Any] = {"labelIds": list(labels.values())}
+        update: dict[str, Any] = {"labelIds": self._label_ids(issue, ctx["issueLabels"], target)}
         if target.workflow_state:
-            states = {s["name"].casefold(): s["id"] for s in issue["team"]["states"]["nodes"]}
-            state_id = states.get(target.workflow_state.casefold())
-            if state_id is None:
-                raise LinearError(
-                    f"workflow state '{target.workflow_state}' does not exist in team {self._team}"
-                )
-            update["stateId"] = state_id
-
+            update["stateId"] = self._state_id(issue["team"], target.workflow_state)
         data = await self._gql(UPDATE, id=issue["id"], input=update)
         if not data["issueUpdate"]["success"]:
             raise LinearError(f"could not move {ticket_id} to {state}")
 
+    def _label_ids(self, issue: dict[str, Any], known: dict[str, Any], target: Target) -> list[str]:
+        """The issue's labels after the move: status labels swapped, the rest kept."""
+        labels = {n["name"]: n["id"] for n in issue["labels"]["nodes"]}
+        for name in target.remove_labels:
+            labels.pop(name, None)
+        if target.add_label:
+            usable = {n["name"]: n["id"] for n in _for_team(known["nodes"], issue["team"]["id"])}
+            if target.add_label not in usable:
+                raise LinearError(f"label '{target.add_label}' missing: run `factory setup --fix`")
+            labels[target.add_label] = usable[target.add_label]
+        return list(labels.values())
+
+    def _state_id(self, team: dict[str, Any], name: str) -> str:
+        states = {s["name"].casefold(): s["id"] for s in team["states"]["nodes"]}
+        state_id: str | None = states.get(name.casefold())
+        if state_id is None:
+            raise LinearError(f"workflow state '{name}' does not exist in team {self._team}")
+        return state_id
+
     # --- setup ---------------------------------------------------------------
 
     async def setup(self, fix: bool = False) -> list[str]:
-        problems: list[str] = []
         teams = (await self._gql(TEAM, key=self._team))["teams"]["nodes"]
         if not teams:
             return [f"team with key '{self._team}' not found (check tracker.linear.team)"]
         team = teams[0]
+        return self._missing_states(team) + await self._missing_labels(team["id"], fix)
 
-        existing_states = {s["name"].casefold() for s in team["states"]["nodes"]}
-        for name in self._mapping.workflow_states:
-            if name.casefold() not in existing_states:
-                problems.append(
-                    f"workflow state '{name}' missing in team {self._team}: create it in Linear "
-                    "or map that factory state to a label in config.yaml"
-                )
+    def _missing_states(self, team: dict[str, Any]) -> list[str]:
+        existing = {s["name"].casefold() for s in team["states"]["nodes"]}
+        return [
+            f"workflow state '{name}' missing in team {self._team}: create it in Linear "
+            "or map that factory state to a label in config.yaml"
+            for name in self._mapping.workflow_states
+            if name.casefold() not in existing
+        ]
 
+    async def _missing_labels(self, team_id: str, fix: bool) -> list[str]:
+        """Labels the factory needs that the team lacks; created instead when `fix`."""
         wanted = [self._cfg.trigger_label, *sorted(self._mapping.status_labels)]
         found = (await self._gql(LABELS, names=wanted))["issueLabels"]["nodes"]
-        have = {n["name"] for n in found if n["team"] is None or n["team"]["id"] == team["id"]}
-        for name in wanted:
-            if name in have:
-                continue
-            if fix:
-                await self._gql(CREATE_LABEL, input={"name": name, "teamId": team["id"]})
-            else:
-                problems.append(f"label '{name}' missing (run with --fix to create it)")
-        return problems
+        have = {n["name"] for n in _for_team(found, team_id)}
+        missing = [name for name in wanted if name not in have]
+        if not fix:
+            return [f"label '{name}' missing (run with --fix to create it)" for name in missing]
+        for name in missing:
+            await self._gql(CREATE_LABEL, input={"name": name, "teamId": team_id})
+        return []
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -231,5 +230,9 @@ class LinearTracker:
             state=self._mapping.resolve(node["state"]["name"], labels),
             url=node.get("url", ""),
             author=(node.get("creator") or {}).get("name", ""),
-            updated_at=node.get("updatedAt"),
         )
+
+
+def _for_team(labels: list[dict[str, Any]], team_id: str) -> list[dict[str, Any]]:
+    """Labels usable in the team: its own and the workspace-wide ones."""
+    return [n for n in labels if n["team"] is None or n["team"]["id"] == team_id]

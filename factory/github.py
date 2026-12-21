@@ -99,13 +99,7 @@ class GitHub:
             return CiStatus(state)
         if any(r["status"] != "completed" for r in runs):
             return CiStatus("pending", len(runs))
-        failed = []
-        for run in runs:
-            if run["conclusion"] not in FAILED:
-                continue
-            is_actions = (run.get("app") or {}).get("slug") == "github-actions"
-            log = await self.job_log(run["id"]) if is_actions else ""  # check id == job id
-            failed.append(FailedCheck(run["name"], run["html_url"], log or _check_output(run)))
+        failed = [await self._failed_check(run) for run in runs if run["conclusion"] in FAILED]
         return CiStatus("failure" if failed else "success", len(runs), failed)
 
     async def job_log(self, job_id: int, max_lines: int = 200, max_chars: int = 15_000) -> str:
@@ -120,6 +114,13 @@ class GitHub:
 
     async def aclose(self) -> None:
         await self._http.aclose()
+
+    async def _failed_check(self, run: dict[str, Any]) -> FailedCheck:
+        """A red check with what explains it: the job log, or the check's own output."""
+        log = ""
+        if (run.get("app") or {}).get("slug") == "github-actions":
+            log = await self.job_log(run["id"])  # an Actions check run id is its job id
+        return FailedCheck(run["name"], run["html_url"], log or _check_output(run))
 
     async def _commit_date(self, sha: str) -> datetime:
         resp = await self._http.get(f"/commits/{sha}")

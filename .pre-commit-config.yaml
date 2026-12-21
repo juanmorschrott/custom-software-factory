@@ -31,3 +31,21 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
+      - id: ty
+        name: ty
+        entry: uv run ty check
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: xenon
+        name: complexity (xenon)
+        entry: uv run xenon --max-absolute B --max-modules A --max-average A factory scripts
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: vulture
+        name: dead code (vulture)
+        entry: uv run vulture
+        language: system
+        types: [python]
+        pass_filenames: false

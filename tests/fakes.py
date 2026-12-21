@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from factory.agents.implementer import ImplementationResult
 from factory.agents.triage import TriageResult
 from factory.delivery import Implementation
-from factory.github import CiStatus, FailedCheck, PullRequest
+from factory.github import CiStatus, FailedCheck, PrState, PullRequest
 from factory.models import Comment, FactoryState, Ticket
 from factory.store import AgentRun
 
@@ -95,7 +95,7 @@ def ci(state="success") -> CiStatus:
 class FakeDelivery:
     """Scripted delivery: implementations, CI results and fixes are consumed in order."""
 
-    def __init__(self, *outcomes, pr_state=None, ci=(), fixes=()):
+    def __init__(self, *outcomes, pr_state: PrState | None = None, ci=(), fixes=()):
         self.outcomes = list(outcomes)
         self.pr_state = pr_state  # None: no pull request yet
         self.ci = list(ci)

@@ -28,7 +28,6 @@ def node(*labels, state="Todo", identifier="ENG-1"):
         "title": "T",
         "description": "D",
         "url": "u",
-        "updatedAt": "2026-12-21T10:00:00Z",
         "creator": {"name": "Juan"},
         "state": {"name": state},
         "labels": {"nodes": [{"id": f"l-{n}", "name": n} for n in labels]},
@@ -45,7 +44,9 @@ class FakeLinear:
     def __call__(self, request):
         assert request.headers["Authorization"] == "lin_api_x"
         body = json.loads(request.content)
-        op = re.search(r"(?:query|mutation) (\w+)", body["query"]).group(1)
+        match = re.search(r"(?:query|mutation) (\w+)", body["query"])
+        assert match, body["query"]
+        op = match.group(1)
         self.calls.append((op, body["variables"]))
         answer = self.responses[op]
         return httpx.Response(200, json=answer(body["variables"]) if callable(answer) else answer)

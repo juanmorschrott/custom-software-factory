@@ -74,23 +74,7 @@ def workspace_guard(root: Path) -> dict[HookEvent, list[HookMatcher]]:
     ) -> HookJSONOutput:
         if hook_input["hook_event_name"] != "PreToolUse":
             return {}
-        tool = hook_input["tool_name"]
-        args: dict[str, Any] = hook_input["tool_input"] or {}
-        reason = None
-        if tool in FILE_TOOLS:
-            for key in ("file_path", "path", "notebook_path"):
-                if not args.get(key):
-                    continue
-                path = _resolve(root, args[key])
-                if not _within(path, root):
-                    reason = f"{args[key]} is outside the workspace {root}"
-                elif tool in WRITE_TOOLS and _within(path, root / ".git"):
-                    reason = "the .git directory is read-only: the factory commits"
-            pattern = args.get("pattern", "")
-            if tool == "Glob" and (pattern.startswith("/") or ".." in pattern):
-                reason = "glob patterns must be relative to the workspace"
-        elif tool == "Bash" and FORBIDDEN_COMMANDS.search(args.get("command", "")):
-            reason = "network and publishing commands are not allowed: the factory publishes"
+        reason = deny_reason(root, hook_input["tool_name"], hook_input["tool_input"] or {})
         if reason is None:
             return {}
         return {
@@ -102,6 +86,30 @@ def workspace_guard(root: Path) -> dict[HookEvent, list[HookMatcher]]:
         }
 
     return {"PreToolUse": [HookMatcher(matcher=None, hooks=[guard])]}
+
+
+def deny_reason(root: Path, tool: str, args: dict[str, Any]) -> str | None:
+    """Why the guard refuses this tool call, or None to let it run."""
+    if tool in FILE_TOOLS:
+        return _file_deny_reason(root, tool, args)
+    if tool == "Bash" and FORBIDDEN_COMMANDS.search(args.get("command", "")):
+        return "network and publishing commands are not allowed: the factory publishes"
+    return None
+
+
+def _file_deny_reason(root: Path, tool: str, args: dict[str, Any]) -> str | None:
+    pattern = args.get("pattern", "")
+    if tool == "Glob" and (pattern.startswith("/") or ".." in pattern):
+        return "glob patterns must be relative to the workspace"
+    for key in ("file_path", "path", "notebook_path"):
+        if not args.get(key):
+            continue
+        path = _resolve(root, args[key])
+        if not _within(path, root):
+            return f"{args[key]} is outside the workspace {root}"
+        if tool in WRITE_TOOLS and _within(path, root / ".git"):
+            return "the .git directory is read-only: the factory commits"
+    return None
 
 
 def _resolve(root: Path, raw: str) -> Path:
@@ -123,27 +131,31 @@ async def run_structured[T: BaseModel](
     options.env = {**SCRUBBED_ENV, **options.env}
     options.setting_sources = []  # never load settings or hooks from the target repo
 
-    result: ResultMessage | None = None
-    async for message in query(prompt=prompt, options=options):
-        if isinstance(message, ResultMessage):
-            result = message
-
+    result = await _final_result(prompt, options)
     run = AgentRun(tracker=tracker, ticket_id=ticket_id, agent=agent, ok=False)
-    if result is not None:
-        run.cost_usd = result.total_cost_usd
-        run.num_turns = result.num_turns
-        run.duration_ms = result.duration_ms
-    if result is None or result.is_error or result.structured_output is None:
-        detail = (result.errors or result.result or result.subtype) if result else "no result"
+    if result is None:
+        raise RuntimeError(f"{agent} agent failed: no result")
+    run.cost_usd = result.total_cost_usd
+    run.num_turns = result.num_turns
+    run.duration_ms = result.duration_ms
+    if result.is_error or result.structured_output is None:
+        detail = result.errors or result.result or result.subtype
         raise RuntimeError(f"{agent} agent failed: {detail}")
 
     output = result.structured_output
-    if isinstance(output, str):
-        output = json.loads(output)
-    parsed = schema.model_validate(output)
+    parsed = schema.model_validate(json.loads(output) if isinstance(output, str) else output)
     run.ok = True
     run.output = parsed.model_dump()
     return parsed, run
+
+
+async def _final_result(prompt: str, options: ClaudeAgentOptions) -> ResultMessage | None:
+    """Run the agent to the end and keep its final result message."""
+    result = None
+    async for message in query(prompt=prompt, options=options):
+        if isinstance(message, ResultMessage):
+            result = message
+    return result
 
 
 def format_thread(comments: list[Comment]) -> str:

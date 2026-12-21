@@ -1,4 +1,7 @@
+from typing import cast
+
 import pytest
+from claude_agent_sdk import HookInput
 
 from factory.agents.runner import sandbox_settings, workspace_guard
 from factory.config import SandboxConfig
@@ -6,8 +9,11 @@ from factory.config import SandboxConfig
 
 async def decide(root, tool, **tool_input):
     [matcher] = workspace_guard(root)["PreToolUse"]
-    hook_input = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input}
-    out = await matcher.hooks[0](hook_input, None, None)
+    hook_input = cast(
+        HookInput,
+        {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input},
+    )
+    out = await matcher.hooks[0](hook_input, None, {"signal": None})
     return (out.get("hookSpecificOutput") or {}).get("permissionDecision", "allow")
 
 

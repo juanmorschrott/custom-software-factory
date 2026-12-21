@@ -44,4 +44,3 @@ class Ticket(BaseModel):
     state: FactoryState = FactoryState.NEW
     url: str = ""
     author: str = ""
-    updated_at: datetime | None = None

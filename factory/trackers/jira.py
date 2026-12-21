@@ -17,7 +17,7 @@ from factory.config import TrackerConfig
 from factory.models import Comment, FactoryState, Ticket
 from factory.trackers.mapping import StateMapping
 
-FIELDS = ["summary", "description", "labels", "status", "reporter", "updated"]
+FIELDS = ["summary", "description", "labels", "status", "reporter"]
 
 
 class JiraError(RuntimeError):
@@ -147,7 +147,6 @@ class JiraTracker:
             state=self._mapping.resolve((fields.get("status") or {}).get("name", ""), labels),
             url=f"{self._site}/browse/{issue['key']}",
             author=(fields.get("reporter") or {}).get("displayName", ""),
-            updated_at=fields.get("updated"),
         )
 
 

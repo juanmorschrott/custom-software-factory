@@ -20,7 +20,10 @@ dev = [
     "pytest-asyncio>=0.24",
     "pytest-cov>=7.1.0",
     "ruff>=0.6",
+    "ty>=1.5.0",
     "types-pyyaml>=6.0.12.20261220",
+    "vulture>=2.16",
+    "xenon>=0.9.3",
 ]
 
 [project.scripts]
@@ -56,6 +59,14 @@ packages = ["factory"]
 module = "factory.tools.tracker_tools"
 disallow_untyped_decorators = false
 
+[tool.vulture]
+paths = ["factory", "scripts", "tests"]
+min_confidence = 60
+ignore_decorators = ["@model_validator"]  # pydantic calls validators
+
+[tool.ty.src]
+include = ["factory", "scripts", "tests"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -70,7 +81,11 @@ select = [
     "PT",                       # pytest style
     "PLE", "PLW", "PLC",        # pylint errors and warnings
     "RUF",
+    "C90",                      # cyclomatic complexity (max below; xenon checks it in CI too)
 ]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 # Asserts, fake credentials and running git are fine in tests.

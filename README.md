@@ -170,12 +170,12 @@ Settings and hooks from the target repository are never loaded. Not covered yet:
 
 ```bash
 uv sync
-uv run pre-commit install              # ruff, mypy, gitleaks, hadolint on every commit
+uv run pre-commit install              # the CI checks, on every commit
 uv run pytest --cov                    # fakes and local git: no network, no tokens
 uv run factory once -v                 # one polling cycle
 ```
 
-CI runs on every push and pull request: ruff, `mypy --strict`, pytest with an 80% coverage gate, gitleaks over the full history, `pip-audit`, hadolint and an image build. Actions and base images are pinned by SHA and digest and kept current by Dependabot. Conventions for contributors, human or AI, are in [`AGENTS.md`](AGENTS.md).
+CI runs on every push and pull request: ruff, `mypy --strict` and ty, complexity limits (ruff C90, xenon), dead-code detection (vulture), pytest with an 80% coverage gate, gitleaks over the full history, `pip-audit`, hadolint and an image build. Actions and base images are pinned by SHA and digest and kept current by Dependabot. Conventions for contributors, human or AI, are in [`AGENTS.md`](AGENTS.md).
 
 Supporting a new tracker means implementing the seven methods of `TrackerAdapter` in `factory/trackers/base.py`.
 

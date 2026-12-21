@@ -1,11 +1,13 @@
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from factory.config import AgentConfig, CiConfig
 from factory.delivery import Delivery, render_failures
-from factory.github import CiStatus, FailedCheck, PullRequest
+from factory.github import CiStatus, FailedCheck, GitHub, PullRequest
 from factory.models import Ticket
+from factory.workspace import Workspace
 from tests.fakes import PR_URL, implementation
 
 TICKET = Ticket(id="JUA-9", title="Add pagination", url="https://linear.app/x/JUA-9")
@@ -65,9 +67,16 @@ def agent(monkeypatch):
     return install
 
 
-def delivery(workspace=None, github=None, ci=None):
-    github = FakeGitHub() if github is None else github
-    return Delivery(workspace or FakeWorkspace(), github, AgentConfig(), "linear", ci)
+def delivery(workspace=None, github=None, ci=None, *, no_github=False):
+    """A Delivery wired to fakes (duck-typed stand-ins for Workspace and GitHub)."""
+    github = None if no_github else github or FakeGitHub()
+    return Delivery(
+        cast(Workspace, workspace or FakeWorkspace()),
+        cast(GitHub | None, github),
+        AgentConfig(),
+        "linear",
+        ci,
+    )
 
 
 async def test_implement_publishes_and_opens_a_pull_request(agent):
@@ -101,7 +110,7 @@ async def test_success_without_changes_is_blocked(agent):
 async def test_publishing_needs_a_github_token(agent):
     agent("done")
     with pytest.raises(RuntimeError, match="github_token"):
-        await Delivery(FakeWorkspace(), None, AgentConfig(), "linear").implement(TICKET, [])
+        await delivery(no_github=True).implement(TICKET, [])
 
 
 async def test_fix_works_on_the_existing_branch_with_the_failures(agent):
@@ -128,9 +137,7 @@ async def test_ci_status_follows_config():
 
 
 async def test_without_github_there_is_no_pull_request():
-    assert (
-        await Delivery(FakeWorkspace(), None, AgentConfig(), "linear").pull_request(TICKET) is None
-    )
+    assert await delivery(no_github=True).pull_request(TICKET) is None
 
 
 def test_render_failures_without_a_log():

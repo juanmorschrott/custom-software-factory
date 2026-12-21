@@ -25,7 +25,6 @@ def issue(*labels, status="To Do", key="ENG-1"):
             "labels": list(labels),
             "status": {"name": status},
             "reporter": {"displayName": "Juan"},
-            "updated": "2026-12-21T10:00:00.000+0000",
         },
     }
 

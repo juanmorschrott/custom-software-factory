@@ -41,6 +41,9 @@ All of them run in CI (`.github/workflows/ci.yml`) and must pass:
 uv sync
 uv run ruff check . && uv run ruff format --check .
 uv run mypy                 # strict
+uv run ty check             # second type checker, tests included
+uv run xenon --max-absolute B --max-modules A --max-average A factory scripts
+uv run vulture              # dead code
 uv run pytest --cov         # fails under 80% coverage
 uv run pip-audit --skip-editable
 ```
@@ -55,4 +58,7 @@ every commit.
 - New behaviour comes with tests. Tests use the fakes in `tests/fakes.py` and never
   call real APIs or agents.
 - `except Exception` only at loop boundaries, with a `noqa: BLE001` that says why.
+- Cyclomatic complexity of 10 at most per function (ruff C90, xenon): split a
+  function rather than raise the limit.
+- No dead code: vulture runs in CI. Delete what nothing reads.
 - Keep it small: this is an MVP meant to be read in an afternoon.
