@@ -55,22 +55,28 @@ docker compose logs -f orchestrator
 | `sandbox.writable_paths` | | Writable besides the checkout: build caches, `/tmp` |
 | `agents.<name>.model`, `max_turns`, `max_budget_usd` | | Per-agent model and limits |
 
-## Point it at another repository
+## Supported projects
 
-1. **Describe the repository.** Add an `AGENTS.md` at its root: services, how to build
-   and test each, conventions. Both agents read it first.
-2. **Give it CI on pull requests.** CI is the factory's verifier; without it, a
-   pull request goes to review with a warning.
-3. **Ship its toolchain.** Edit the *Target toolchain* section of the `Dockerfile`
-   (the default is Java 25 and Node 24).
-4. **Open the sandbox to its registries.** Add them to `sandbox.allowed_domains` and
-   its caches to `sandbox.writable_paths`, and create those cache directories in the
-   `Dockerfile`: the sandbox can only grant access to paths that exist.
-5. **Mind tools that ignore proxy variables.** Inside the sandbox the network is an
-   HTTP proxy announced in `HTTPS_PROXY`. Java ignores it, so `docker/mavenrc` points
-   Maven at it; other JVM tools (Gradle) need the same.
-6. **Check it.** Run `scripts/sandbox_probe.py --builds` (see [Security](security.md))
-   after adapting its build commands.
+The implementer builds and tests the target inside the factory image, so the image
+defines what the factory can work on:
+
+| Stack | In the image | Sandbox network | Notes |
+|---|---|---|---|
+| Java 25 | JDK 25 | Maven Central | Use the project's wrapper (`./mvnw`), which downloads Maven. `docker/mavenrc` points it at the sandbox proxy. |
+| Python 3.12 | Python 3.12, uv | PyPI | Projects managed with uv. Its `requires-python` must accept 3.12: the sandbox cannot download other interpreters. |
+| Node.js 26 LTS | Node.js, npm | npm registry | Typically the frontend of one of the above. |
+
+A target repository also needs:
+
+- **An `AGENTS.md`** at its root: services, how to build and test each, conventions.
+  Both agents read it first.
+- **CI on pull requests.** It is the factory's verifier, and the only place where
+  tests that need Docker (Testcontainers) or a browser (Cypress) run.
+
+Another stack means changing the *Target toolchain* section of the `Dockerfile`, its
+registries in `sandbox.allowed_domains` and its caches in `sandbox.writable_paths`
+(created in the `Dockerfile`: the sandbox can only grant paths that exist). Then run
+`scripts/sandbox_probe.py --builds` (see [Security](security.md)).
 
 ## Costs and history
 
@@ -92,6 +98,6 @@ docker compose exec postgres psql -U factory -c "
 | Ticket stuck *In Progress* with no PR | The process stopped mid-implementation. Approve the ticket again. |
 | Comment "failed 3 times on this ticket" | Repeated errors (API, git, budget). Check `docker compose logs orchestrator`, fix, restart the orchestrator. |
 | Implementer fails with a sandbox error | bubblewrap cannot start: run in the container, with the seccomp profile from `docker-compose.yml`. |
-| Builds fail only inside the sandbox | A registry is missing from `sandbox.allowed_domains`, a cache from `sandbox.writable_paths`, or the tool ignores `HTTPS_PROXY` (see above). |
+| Builds fail only inside the sandbox | A registry is missing from `sandbox.allowed_domains`, a cache from `sandbox.writable_paths`, or the tool ignores `HTTPS_PROXY` (as Java does: see `docker/mavenrc`). |
 | "gitleaks found possible secrets" | Nothing was pushed. Inspect the checkout under `/workspaces/tickets/`. A false positive (a test fixture that looks like a key) needs a human: push the branch by hand, or reword the ticket and approve it again. |
 | `factory setup` reports missing states | Create them in the tracker, or map those factory states to labels. |

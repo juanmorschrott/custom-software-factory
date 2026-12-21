@@ -11,7 +11,7 @@ Built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overvi
 - **Deterministic orchestration.** Agents think and return structured results; only plain code moves tickets, commits, pushes and opens pull requests.
 - **Humans approve.** Nothing is built without an explicit decision in the tracker, and nothing is merged without a human review.
 - **CI is the verifier.** The agent's own checks are a first pass; a pull request reaches a human only when the repository's CI passes. When CI fails, the implementer gets the failed logs and fixes it.
-- **Stack-agnostic.** The factory knows nothing about the target's language. It learns the project from the repository itself (`AGENTS.md`, `README`, the code).
+- **Learns from the repository.** The factory's code knows nothing about the target's language; agents learn the project from the repository itself (`AGENTS.md`, `README`, the code). The image ships the toolchains for the [supported projects](docs/operations.md#supported-projects): Java 25, Python with uv, and Node.js LTS.
 - **Least privilege.** Each agent gets only the tools it needs, confined to its own checkout.
 
 ## Architecture
@@ -99,7 +99,7 @@ The factory works best on repositories that describe themselves:
 
 - **`AGENTS.md`** at the root: services, how to build and test each one, conventions. Both agents read it first.
 - **CI** on pull requests. It is the factory's verifier: it runs what the agent cannot run locally (for example Testcontainers integration tests), and its failures go back to the agent.
-- **A toolchain in the image**: the implementer runs the project's checks inside the factory container. The `Dockerfile` ships Java 25 and Node 24; see [pointing the factory at another repository](docs/operations.md#point-it-at-another-repository).
+- **A supported stack**: the implementer runs the project's checks inside the factory container, which ships Java 25, Python with uv and Node.js LTS. See [supported projects](docs/operations.md#supported-projects).
 
 Fittingly, those first two can be the factory's first two tickets.
 
@@ -130,7 +130,7 @@ Agents read untrusted input (tickets, the target's code, CI logs), so the implem
 
 ## Documentation
 
-[Architecture](docs/architecture.md) · [Security](docs/security.md) · [Operations](docs/operations.md): design decisions, the security model in depth, configuration reference, adapting the factory to another repository, and troubleshooting.
+[Architecture](docs/architecture.md) · [Security](docs/security.md) · [Operations](docs/operations.md): design decisions, the security model in depth, configuration reference, supported projects, and troubleshooting.
 
 ## Development
 

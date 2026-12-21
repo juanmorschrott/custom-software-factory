@@ -29,8 +29,8 @@ tracker:
     api_token: ${JIRA_API_TOKEN}
     project: ENG           # project key
 
-# The repository the factory works on. Any stack: the factory learns it from
-# the repo's AGENTS.md / README, and the image ships the toolchain (Dockerfile).
+# The repository the factory works on: a supported project (Java, Python with
+# uv, Node.js; see docs/operations.md). Agents learn it from its AGENTS.md.
 target:
   repo: juanmorschrott/api-rest
   base_branch: master
@@ -53,9 +53,12 @@ sandbox:
     - repo.maven.apache.org   # Maven wrapper and dependencies
     - repo1.maven.org
     - registry.npmjs.org      # npm ci
+    - pypi.org                # uv sync
+    - files.pythonhosted.org
   writable_paths:
     - ~/.m2                   # Maven cache
     - ~/.npm                  # npm cache
+    - ~/.cache/uv             # uv cache
     - /tmp
 
 agents:

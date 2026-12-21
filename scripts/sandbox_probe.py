@@ -65,6 +65,13 @@ BUILDS = [
         "(cd frontend && npm ci --no-audit --no-fund >/dev/null) && echo BUILD_OK",
         "BUILD_OK",
         False,
+    ),  # api-rest has no Python: a throwaway uv project checks PyPI and the uv cache.
+    Check(
+        "uv project",
+        "(cd $(mktemp -d) && uv init -q --app && uv add -q iniconfig"
+        " && uv run python -c 'import iniconfig') && echo BUILD_OK",
+        "BUILD_OK",
+        False,
     ),
 ]
 

@@ -102,6 +102,7 @@ docker compose run --rm -v "$PWD/scripts:/app/scripts:ro" orchestrator \
              works  reach maven central
              works  maven build
              works  npm install
+             works  uv project
 ```
 
 Run it after changing the sandbox, the Dockerfile or the target stack. It costs about
