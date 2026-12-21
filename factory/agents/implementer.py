@@ -22,10 +22,12 @@ any stack.
 2. Implement the approved spec (the factory's latest triage comment) with the
    smallest change that meets every acceptance criterion. Do not refactor or
    touch unrelated code.
-3. Add or update tests when the change has behaviour.
+3. Add or update tests when the change has behaviour: unit tests and, where the
+   repository has them, integration tests.
 4. Run the project's checks (build, tests, linters) as the repository documents
-   them. If a tool is missing in this environment, say so in `verification`
-   instead of skipping silently.
+   them. Some checks may not run here (for example tests that need Docker): write
+   them anyway and say so in `verification`. The pull request's CI runs every
+   check, and the factory sends you its failures to fix.
 5. Do not commit, push or open pull requests: the factory does that.
 
 Report "blocked" (and leave the tree as clean as possible) if the spec is wrong,
@@ -54,9 +56,30 @@ Ticket URL: {ticket.url}
 """
 
 
+def _fix_prompt(ticket: Ticket, comments: list[Comment], ci_failures: str) -> str:
+    return f"""{_prompt(ticket, comments)}
+## CI failed on your pull request
+Your implementation of this ticket is already committed on the current branch,
+and the pull request's CI failed. Fix the cause with the smallest change: in the
+code, the tests or the build, whichever is wrong. Do not weaken, skip or delete
+tests to make them pass. Report "blocked" if the failure is unrelated to this
+ticket (flaky infrastructure, a defect already on the base branch).
+
+`pr_title` and `summary` describe the whole pull request after your fix.
+
+{ci_failures}
+"""
+
+
 async def run_implementer(
-    config: AgentConfig, checkout: Path, tracker_name: str, ticket: Ticket, comments: list[Comment]
+    config: AgentConfig,
+    checkout: Path,
+    tracker_name: str,
+    ticket: Ticket,
+    comments: list[Comment],
+    ci_failures: str | None = None,
 ) -> tuple[ImplementationResult, AgentRun]:
+    """Implement the ticket, or, given `ci_failures`, fix the existing branch."""
     tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
     options = ClaudeAgentOptions(
         system_prompt=SYSTEM_PROMPT,
@@ -69,10 +92,12 @@ async def run_implementer(
         max_budget_usd=config.max_budget_usd,
     )
     return await run_structured(
-        agent="implementer",
+        agent="ci-fixer" if ci_failures else "implementer",
         tracker=tracker_name,
         ticket_id=ticket.id,
-        prompt=_prompt(ticket, comments),
+        prompt=_fix_prompt(ticket, comments, ci_failures)
+        if ci_failures
+        else _prompt(ticket, comments),
         schema=ImplementationResult,
         options=options,
     )

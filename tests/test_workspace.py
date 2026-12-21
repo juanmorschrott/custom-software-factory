@@ -75,3 +75,18 @@ async def test_for_ticket_always_starts_clean(workspace):
     path = await workspace.for_ticket("JUA-9")
     assert not (path / "leftover.txt").exists()
     assert git(path, "branch", "--show-current").strip() == "factory/jua-9"
+
+
+async def test_fix_builds_on_the_pushed_branch(workspace, origin):
+    path = await workspace.for_ticket("JUA-10")
+    (path / "NEW.md").write_text("first\n")
+    await workspace.publish(path, "JUA-10", "First try")
+
+    path = await workspace.for_fix("JUA-10")
+    assert (path / "NEW.md").read_text() == "first\n"
+    assert await workspace.publish(path, "JUA-10", "no fix") is False  # nothing new
+
+    (path / "NEW.md").write_text("fixed\n")
+    assert await workspace.publish(path, "JUA-10", "Fix CI") is True
+    log = git(origin, "log", "--format=%s", "factory/jua-10").splitlines()
+    assert log[:2] == ["Fix CI", "First try"]

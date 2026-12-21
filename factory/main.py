@@ -54,8 +54,9 @@ async def _run(once: bool) -> None:
         tracker=tracker,
         store=store,
         triage=_triage_fn(config, tracker, workspace),
-        delivery=Delivery(workspace, github, config.agent("implementer"), tracker.name),
+        delivery=Delivery(workspace, github, config.agent("implementer"), tracker.name, config.ci),
         poll_interval=config.poll_interval_seconds,
+        max_ci_fixes=config.ci.max_fix_attempts,
     )
     try:
         await (orchestrator.tick() if once else orchestrator.run_forever())

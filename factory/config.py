@@ -52,6 +52,16 @@ class TargetConfig(BaseModel):
     workspaces: str = Field(default=".workspaces", description="Where checkouts are kept")
 
 
+class CiConfig(BaseModel):
+    """How the factory treats the pull request's CI before a human reviews it."""
+
+    wait: bool = Field(default=True, description="Hand over to review only when CI is green")
+    max_fix_attempts: int = Field(default=2, description="Implementer retries on red CI")
+    no_checks_grace_seconds: int = Field(
+        default=120, description="With no checks after this long, assume the repo has no CI"
+    )
+
+
 class AgentConfig(BaseModel):
     model: str = "claude-sonnet-5-5"
     max_turns: int = 10
@@ -62,6 +72,7 @@ class FactoryConfig(BaseModel):
     poll_interval_seconds: int = 15
     tracker: TrackerConfig
     target: TargetConfig
+    ci: CiConfig = Field(default_factory=CiConfig)
     agents: dict[str, AgentConfig] = Field(default_factory=dict)
     database_url: str | None = None
 

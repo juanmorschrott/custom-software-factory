@@ -1,15 +1,17 @@
-"""From approved ticket to pull request: checkout, implement, publish.
+"""From approved ticket to a pull request with green CI: checkout, implement,
+publish, and fix what CI reports.
 
-Everything here except the agent call is deterministic code.
+Everything here except the agent calls is deterministic code.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from factory.agents.implementer import ImplementationResult, run_implementer
-from factory.config import AgentConfig
-from factory.github import GitHub, PrState
+from factory.config import AgentConfig, CiConfig
+from factory.github import CiStatus, GitHub, PullRequest
 from factory.models import Comment, Ticket
 from factory.store import AgentRun
 from factory.workspace import Workspace, branch_name
@@ -24,21 +26,50 @@ class Implementation:
 
 class Delivery:
     def __init__(
-        self, workspace: Workspace, github: GitHub | None, config: AgentConfig, tracker_name: str
+        self,
+        workspace: Workspace,
+        github: GitHub | None,
+        config: AgentConfig,
+        tracker_name: str,
+        ci: CiConfig | None = None,
     ):
         self._workspace = workspace
         self._github = github
         self._config = config
         self._tracker_name = tracker_name
+        self._ci = ci or CiConfig()
 
     async def implement(self, ticket: Ticket, comments: list[Comment]) -> Implementation:
         checkout = await self._workspace.for_ticket(ticket.id)
         result, run = await run_implementer(
             self._config, checkout, self._tracker_name, ticket, comments
         )
+        return await self._deliver(ticket, checkout, result, run)
+
+    async def fix(self, ticket: Ticket, comments: list[Comment], ci: CiStatus) -> Implementation:
+        """Run the implementer on the existing branch with the CI failures."""
+        checkout = await self._workspace.for_fix(ticket.id)
+        result, run = await run_implementer(
+            self._config, checkout, self._tracker_name, ticket, comments, render_failures(ci)
+        )
+        return await self._deliver(ticket, checkout, result, run)
+
+    async def pull_request(self, ticket: Ticket) -> PullRequest | None:
+        if self._github is None:
+            return None
+        return await self._github.pull_request(branch_name(ticket.id))
+
+    async def ci_status(self, pr: PullRequest) -> CiStatus:
+        if self._github is None or not self._ci.wait:
+            return CiStatus("none")
+        return await self._github.ci_status(pr.head_sha, self._ci.no_checks_grace_seconds)
+
+    async def _deliver(
+        self, ticket: Ticket, checkout: Path, result: ImplementationResult, run: AgentRun
+    ) -> Implementation:
+        """Commit, push and open (or update) the PR, unless the agent was blocked."""
         if result.status != "done":
             return Implementation(result, run)
-
         if self._github is None:
             raise RuntimeError("target.github_token is not set: cannot push or open a PR")
         message = f"{result.pr_title}\n\n{result.summary}\n\nRefs: {ticket.id}"
@@ -55,10 +86,14 @@ class Delivery:
         )
         return Implementation(result, run, pr_url)
 
-    async def review_state(self, ticket: Ticket) -> PrState | None:
-        if self._github is None:
-            return None
-        return await self._github.pull_request_state(branch_name(ticket.id))
+
+def render_failures(ci: CiStatus) -> str:
+    """The CI failures as the agent reads them: one section per failed check."""
+    sections = [
+        f"### Failed check: {check.name}\n{check.url}\n\n```\n{check.log or '(no log)'}\n```"
+        for check in ci.failed
+    ]
+    return "\n\n".join(sections)
 
 
 def render_pr_body(ticket: Ticket, result: ImplementationResult) -> str:

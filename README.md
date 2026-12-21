@@ -1,6 +1,6 @@
 # Custom Software Factory
 
-A minimal, working AI software factory: tickets go in, reviewed pull requests come out.
+A minimal, working AI software factory: tickets go in, pull requests with green CI come out.
 
 Built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), it watches your issue tracker (**Linear** or **Jira Cloud**), lets AI agents triage and implement the work on **any GitHub repository**, and keeps humans in control of every decision that matters. Deliberately small: a proof of concept you can read in an afternoon.
 
@@ -8,6 +8,7 @@ Built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overvi
 
 - **Deterministic orchestration.** Agents think and return structured results; only plain code moves tickets, commits, pushes and opens pull requests.
 - **Humans approve.** Nothing is built without an explicit decision in the tracker, and nothing is merged without a human review.
+- **CI is the verifier.** The agent's own checks are a first pass; a pull request reaches a human only when the repository's CI passes. When CI fails, the implementer gets the failed logs and fixes it.
 - **Stack-agnostic.** The factory knows nothing about the target's language. It learns the project from the repository itself (`AGENTS.md`, `README`, the code).
 - **Least privilege.** Each agent gets only the tools it needs, confined to its own checkout.
 
@@ -31,6 +32,7 @@ flowchart LR
     IM -- "result" --> O
     TR & IM --> W
     O -- "push branch, open PR" --> G
+    G -- "CI results and logs" --> O
     W -- "clone" --> G
     O --> DB
 ```
@@ -40,7 +42,7 @@ flowchart LR
 | Orchestrator | `factory/orchestrator.py` | Polls the tracker, runs the state machine, retries with backoff |
 | Agents | `factory/agents/` | Triage and implementer: Claude Agent SDK runs with JSON-schema output, turn and budget limits |
 | Guard rails | `factory/agents/runner.py` | Confines file tools to the checkout, blocks publishing from the shell, scrubs secrets |
-| Delivery | `factory/delivery.py`, `workspace.py`, `github.py` | Fresh checkout per ticket, commit and push, pull request |
+| Delivery | `factory/delivery.py`, `workspace.py`, `github.py` | Fresh checkout per ticket, commit and push, pull request, CI status and failed logs |
 | Tracker adapters | `factory/trackers/` | `TrackerAdapter` protocol with Linear (GraphQL) and Jira Cloud (REST) implementations |
 | Store | `factory/store.py` | Agent runs (cost, turns, output) and state transitions |
 
@@ -58,13 +60,16 @@ stateDiagram-v2
     NeedsApproval --> Approved: human
     NeedsApproval --> Rejected: human
     Approved --> InProgress: implementer starts
-    InProgress --> InReview: pull request opened
+    InProgress --> InProgress: CI red, implementer fixes
+    InProgress --> InReview: CI green
     InProgress --> NeedsInfo: implementer blocked
     InReview --> Done: PR merged
     InReview --> NeedsApproval: PR closed unmerged
     Rejected --> [*]
     Done --> [*]
 ```
+
+While a ticket is **In Progress** the factory owns its pull request: it waits for CI and, if a check fails, runs the implementer again on the same branch with the job logs. After `ci.max_fix_attempts` red runs, or if the fix is blocked, the ticket goes to review anyway with the failing checks listed, and a human decides.
 
 Each factory state lives in the tracker either as a **workflow state** (`"In Progress"`) or as a **label** (`"label:factory-approved"`). By default the human gates use labels and the work states reuse the team's existing workflow, so no workflow changes are needed.
 
@@ -84,14 +89,14 @@ docker compose up -d --build
 docker compose logs -f orchestrator
 ```
 
-Create a ticket with the `factory` label. The triage agent reads the repository and posts a spec. Replace `factory-needs-approval` with `factory-approved` and the implementer opens a pull request.
+Create a ticket with the `factory` label. The triage agent reads the repository and posts a spec. Replace `factory-needs-approval` with `factory-approved`: the implementer opens a pull request, and the ticket moves to review once CI is green.
 
 ### Preparing a target repository
 
 The factory works best on repositories that describe themselves:
 
 - **`AGENTS.md`** at the root: services, how to build and test each one, conventions. Both agents read it first.
-- **CI** on pull requests, so every factory PR is validated independently of the agent's own checks.
+- **CI** on pull requests. It is the factory's verifier: it runs what the agent cannot run locally (for example Testcontainers integration tests), and its failures go back to the agent.
 - **A toolchain in the image**: the implementer runs the project's checks inside the factory container. The `Dockerfile` ships Java 25 and Node 24; adjust the *Target toolchain* section for your stack.
 
 Fittingly, those first two can be the factory's first two tickets.
@@ -124,6 +129,10 @@ target:
   repo: juanmorschrott/api-rest
   base_branch: master
   github_token: ${GITHUB_TOKEN}
+
+ci:
+  wait: true                   # hand over to review only when CI is green
+  max_fix_attempts: 2          # implementer retries on red CI
 
 agents:
   triage:      { model: claude-sonnet-5-5, max_turns: 30, max_budget_usd: 1.00 }
@@ -158,6 +167,7 @@ Supporting a new tracker means implementing the seven methods of `TrackerAdapter
 - [x] Orchestrator, Linear and Jira adapters
 - [x] Triage agent that reads the target repository
 - [x] Implementer agent: fresh checkout, checks, branch and pull request
+- [x] Wait for CI, feed failed job logs back to the implementer
 - [ ] Reviewer agent
 - [ ] One disposable container per implementation
 - [ ] Webhooks instead of polling

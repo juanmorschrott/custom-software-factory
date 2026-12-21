@@ -34,8 +34,15 @@ tracker:
 target:
   repo: juanmorschrott/api-rest
   base_branch: master
-  github_token: ${GITHUB_TOKEN}   # contents + pull requests (read/write) on that repo
+  github_token: ${GITHUB_TOKEN}   # contents + pull requests (read/write), actions + checks (read)
   workspaces: ${FACTORY_WORKSPACES}
+
+# The pull request's CI is the verifier: a ticket goes to human review only when
+# it is green. On red CI the implementer gets the failed job logs and pushes a fix.
+ci:
+  wait: true
+  max_fix_attempts: 2           # then a human takes over, with the failures listed
+  no_checks_grace_seconds: 120  # no checks after this long: the repo has no CI
 
 agents:
   triage:

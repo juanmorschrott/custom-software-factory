@@ -5,8 +5,11 @@ from datetime import UTC, datetime
 from factory.agents.implementer import ImplementationResult
 from factory.agents.triage import TriageResult
 from factory.delivery import Implementation
+from factory.github import CiStatus, FailedCheck, PullRequest
 from factory.models import Comment, FactoryState, Ticket
 from factory.store import AgentRun
+
+PR_URL = "https://github.com/o/r/pull/1"
 
 
 class FakeTracker:
@@ -71,7 +74,7 @@ class FakeTriage:
         )
 
 
-def implementation(status="done", pr_url="https://github.com/o/r/pull/1") -> Implementation:
+def implementation(status="done", pr_url=PR_URL) -> Implementation:
     result = ImplementationResult(
         status=status,
         pr_title="Add health endpoint",
@@ -84,18 +87,39 @@ def implementation(status="done", pr_url="https://github.com/o/r/pull/1") -> Imp
     return Implementation(result, run, pr_url if status == "done" else None)
 
 
+def ci(state="success") -> CiStatus:
+    failed = [FailedCheck("backend (api)", "https://ci/1", "FAILED")] if state == "failure" else []
+    return CiStatus(state, total=5, failed=failed)
+
+
 class FakeDelivery:
-    def __init__(self, *outcomes, review=None):
+    """Scripted delivery: implementations, CI results and fixes are consumed in order."""
+
+    def __init__(self, *outcomes, pr_state=None, ci=(), fixes=()):
         self.outcomes = list(outcomes)
-        self.review = review
+        self.pr_state = pr_state  # None: no pull request yet
+        self.ci = list(ci)
+        self.fixes = list(fixes)
         self.implemented: list[str] = []
+        self.fixed: list[CiStatus] = []
 
     async def implement(self, ticket, comments):
         self.implemented.append(ticket.id)
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
+        if outcome.pr_url:
+            self.pr_state = "open"
         return outcome
 
-    async def review_state(self, ticket):
-        return self.review
+    async def fix(self, ticket, comments, ci):
+        self.fixed.append(ci)
+        return self.fixes.pop(0)
+
+    async def pull_request(self, ticket):
+        if self.pr_state is None:
+            return None
+        return PullRequest(1, PR_URL, self.pr_state, f"{len(self.fixed):07d}abc")
+
+    async def ci_status(self, pr):
+        return self.ci.pop(0)

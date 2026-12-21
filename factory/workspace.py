@@ -1,7 +1,8 @@
 """Git checkouts of the target repository.
 
 - `snapshot()`: a read-only view of the base branch, refreshed before each triage.
-- `for_ticket()`: a fresh clone on the ticket's branch for the implementer.
+- `for_ticket()`: a fresh clone on a new ticket branch for the implementer.
+- `for_fix()`: a fresh clone of the existing ticket branch, to fix its CI.
 - `publish()`: commit whatever the implementer changed and push the branch.
 
 The GitHub token is passed per command as an HTTP header, never written to the
@@ -49,26 +50,48 @@ class Workspace:
         return path
 
     async def for_ticket(self, ticket_id: str) -> Path:
-        path = self._root / "tickets" / branch_name(ticket_id).removeprefix("factory/")
-        shutil.rmtree(path, ignore_errors=True)
-        await self._clone(path)
+        path = await self._fresh_clone(ticket_id)
         await self._git(path, "checkout", "-b", branch_name(ticket_id))
         return path
 
+    async def for_fix(self, ticket_id: str) -> Path:
+        """The ticket branch as last pushed (by the factory or by a human)."""
+        path = await self._fresh_clone(ticket_id)
+        branch = branch_name(ticket_id)
+        await self._git(
+            path, "fetch", "--depth", "50", "origin",
+            f"refs/heads/{branch}:refs/remotes/origin/{branch}",
+            auth=True,
+        )  # fmt: skip
+        await self._git(path, "checkout", "-b", branch, f"origin/{branch}")
+        return path
+
     async def publish(self, path: Path, ticket_id: str, message: str) -> bool:
-        """Commit all changes and push the ticket branch. False if nothing changed."""
+        """Commit all changes and push the ticket branch.
+
+        False if there is nothing new to push: compared with the remote ticket
+        branch when fixing it, with the base branch otherwise.
+        """
+        branch = branch_name(ticket_id)
         await self._git(path, "add", "-A")
         staged, _ = await self._run(path, "diff", "--cached", "--quiet")
         if staged == 1:  # exit code 1: there are staged changes
             await self._git(path, *AUTHOR, "commit", "-m", message)
-        ahead = await self._git(path, "rev-list", "--count", f"origin/{self.base_branch}..HEAD")
+        fixing, _ = await self._run(path, "rev-parse", "--verify", "--quiet", f"origin/{branch}")
+        upstream = f"origin/{branch}" if fixing == 0 else f"origin/{self.base_branch}"
+        ahead = await self._git(path, "rev-list", "--count", f"{upstream}..HEAD")
         if ahead.strip() == "0":
             return False
-        branch = branch_name(ticket_id)
         await self._git(path, "push", "--force", "origin", f"HEAD:refs/heads/{branch}", auth=True)
         return True
 
     # --- helpers -------------------------------------------------------------
+
+    async def _fresh_clone(self, ticket_id: str) -> Path:
+        path = self._root / "tickets" / branch_name(ticket_id).removeprefix("factory/")
+        shutil.rmtree(path, ignore_errors=True)
+        await self._clone(path)
+        return path
 
     async def _clone(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)

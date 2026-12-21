@@ -1,7 +1,15 @@
 from factory.models import FactoryState, Ticket
 from factory.orchestrator import MARKER, MAX_ATTEMPTS, Orchestrator
 from factory.store import MemoryStore
-from tests.fakes import FakeDelivery, FakeTracker, FakeTriage, implementation, triage_result
+from tests.fakes import (
+    PR_URL,
+    FakeDelivery,
+    FakeTracker,
+    FakeTriage,
+    ci,
+    implementation,
+    triage_result,
+)
 
 
 def make(*results, state=FactoryState.NEW, delivery=None):
@@ -46,7 +54,7 @@ async def test_needs_info_waits_for_a_human_reply_then_retriages():
 
 
 async def test_states_waiting_on_humans_are_left_alone():
-    for state in (FactoryState.NEEDS_APPROVAL, FactoryState.IN_PROGRESS):
+    for state in (FactoryState.NEEDS_APPROVAL, FactoryState.REJECTED):
         orch, tracker, triage, _ = make(state=state)
         await orch.tick()
         assert triage.calls == [] and tracker.posted["1"] == []
@@ -70,16 +78,88 @@ async def test_failures_back_off_and_give_up_with_a_comment(monkeypatch):
     assert "failed 3 times" in tracker.posted["1"][-1].body
 
 
-async def test_approved_ticket_gets_a_pull_request_and_goes_to_review():
-    delivery = FakeDelivery(implementation("done"))
+async def test_approved_ticket_gets_a_pull_request_then_waits_for_ci():
+    delivery = FakeDelivery(implementation("done"), ci=[ci("pending"), ci("success")])
     orch, tracker, _, store = make(state=FactoryState.APPROVED, delivery=delivery)
-    await orch.tick()
 
+    await orch.tick()  # implement and open the PR
     assert delivery.implemented == ["1"]
-    assert tracker.tickets["1"].state == FactoryState.IN_REVIEW
-    assert "https://github.com/o/r/pull/1" in tracker.posted["1"][-1].body
-    assert [t[3] for t in store.transitions] == [FactoryState.IN_PROGRESS, FactoryState.IN_REVIEW]
+    assert tracker.tickets["1"].state == FactoryState.IN_PROGRESS
+    assert (
+        PR_URL in tracker.posted["1"][-1].body and "Waiting for CI" in tracker.posted["1"][-1].body
+    )
     assert store.runs[0].agent == "implementer"
+
+    await orch.tick()  # CI running
+    assert tracker.tickets["1"].state == FactoryState.IN_PROGRESS
+
+    await orch.tick()  # CI green
+    assert tracker.tickets["1"].state == FactoryState.IN_REVIEW
+    assert "CI passed (5 checks)" in tracker.posted["1"][-1].body
+    assert [t[3] for t in store.transitions] == [FactoryState.IN_PROGRESS, FactoryState.IN_REVIEW]
+
+
+async def test_red_ci_is_fixed_by_the_implementer_before_review():
+    delivery = FakeDelivery(
+        pr_state="open", ci=[ci("failure"), ci("success")], fixes=[implementation("done")]
+    )
+    orch, tracker, _, store = make(state=FactoryState.IN_PROGRESS, delivery=delivery)
+
+    await orch.tick()
+    assert [c.failed[0].log for c in delivery.fixed] == ["FAILED"]
+    assert tracker.tickets["1"].state == FactoryState.IN_PROGRESS
+    fix = tracker.posted["1"][-1].body
+    assert "CI fix attempt 1/2" in fix and "backend (api)" in fix and "Pushed a fix" in fix
+
+    await orch.tick()
+    assert tracker.tickets["1"].state == FactoryState.IN_REVIEW
+
+
+async def test_ci_that_stays_red_goes_to_a_human_after_the_last_attempt():
+    delivery = FakeDelivery(
+        pr_state="open",
+        ci=[ci("failure")] * 3,
+        fixes=[implementation("done"), implementation("done")],
+    )
+    orch, tracker, *_ = make(state=FactoryState.IN_PROGRESS, delivery=delivery)
+    for _ in range(3):
+        await orch.tick()
+
+    assert len(delivery.fixed) == 2
+    assert tracker.tickets["1"].state == FactoryState.IN_REVIEW
+    assert "CI still failing" in tracker.posted["1"][-1].body
+
+
+async def test_fix_attempts_restart_with_a_new_pull_request():
+    delivery = FakeDelivery(pr_state="open", ci=[ci("failure")], fixes=[implementation("done")])
+    orch, tracker, *_ = make(state=FactoryState.IN_PROGRESS, delivery=delivery)
+    for heading in ("CI fix attempt 1/2", "CI fix attempt 2/2", "pull request opened"):
+        await tracker.comment("1", f"## {MARKER} · {heading}")
+
+    await orch.tick()
+    assert len(delivery.fixed) == 1 and "attempt 1/2" in tracker.posted["1"][-1].body
+
+
+async def test_blocked_fix_goes_to_a_human():
+    delivery = FakeDelivery(pr_state="open", ci=[ci("failure")], fixes=[implementation("blocked")])
+    orch, tracker, *_ = make(state=FactoryState.IN_PROGRESS, delivery=delivery)
+    await orch.tick()
+    assert tracker.tickets["1"].state == FactoryState.IN_REVIEW
+    assert "No fix: spec contradicts the code" in tracker.posted["1"][-1].body
+
+
+async def test_repository_without_ci_goes_to_review_with_a_warning():
+    delivery = FakeDelivery(pr_state="open", ci=[ci("none")])
+    orch, tracker, *_ = make(state=FactoryState.IN_PROGRESS, delivery=delivery)
+    await orch.tick()
+    assert tracker.tickets["1"].state == FactoryState.IN_REVIEW
+    assert "No CI checks ran" in tracker.posted["1"][-1].body
+
+
+async def test_in_progress_without_a_pull_request_is_left_alone():
+    orch, tracker, *_ = make(state=FactoryState.IN_PROGRESS, delivery=FakeDelivery())
+    await orch.tick()
+    assert tracker.tickets["1"].state == FactoryState.IN_PROGRESS and tracker.posted["1"] == []
 
 
 async def test_blocked_implementation_asks_for_information():
@@ -98,19 +178,20 @@ async def test_implementer_crash_returns_the_ticket_to_approved():
 
 
 async def test_merged_pull_request_closes_the_ticket():
-    orch, tracker, *_ = make(state=FactoryState.IN_REVIEW, delivery=FakeDelivery(review="merged"))
-    await orch.tick()
-    assert tracker.tickets["1"].state == FactoryState.DONE
+    for state in (FactoryState.IN_PROGRESS, FactoryState.IN_REVIEW):
+        orch, tracker, *_ = make(state=state, delivery=FakeDelivery(pr_state="merged"))
+        await orch.tick()
+        assert tracker.tickets["1"].state == FactoryState.DONE
 
 
 async def test_pull_request_closed_unmerged_goes_back_to_a_human():
-    orch, tracker, *_ = make(state=FactoryState.IN_REVIEW, delivery=FakeDelivery(review="closed"))
+    orch, tracker, *_ = make(state=FactoryState.IN_REVIEW, delivery=FakeDelivery(pr_state="closed"))
     await orch.tick()
     assert tracker.tickets["1"].state == FactoryState.NEEDS_APPROVAL
     assert "closed without merging" in tracker.posted["1"][-1].body
 
 
-async def test_open_pull_request_waits():
-    orch, tracker, *_ = make(state=FactoryState.IN_REVIEW, delivery=FakeDelivery(review="open"))
+async def test_open_pull_request_in_review_waits_for_the_human():
+    orch, tracker, *_ = make(state=FactoryState.IN_REVIEW, delivery=FakeDelivery(pr_state="open"))
     await orch.tick()
     assert tracker.tickets["1"].state == FactoryState.IN_REVIEW and tracker.posted["1"] == []
