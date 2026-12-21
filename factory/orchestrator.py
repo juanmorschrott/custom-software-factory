@@ -26,6 +26,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from factory.agents.runner import AgentFailed
 from factory.agents.triage import TriageResult
 from factory.delivery import Implementation
 from factory.github import CiStatus, PullRequest
@@ -224,6 +225,8 @@ class Orchestrator:
         return failures.count < MAX_ATTEMPTS and time.monotonic() >= failures.retry_at
 
     async def _record_failure(self, ticket: Ticket, exc: Exception) -> None:
+        if isinstance(exc, AgentFailed):
+            await self.store.record_run(exc.run)  # a failed run still costs money
         failures = self._failures.setdefault(ticket.id, _Failures())
         failures.count += 1
         failures.retry_at = time.monotonic() + BACKOFF_SECONDS * failures.count

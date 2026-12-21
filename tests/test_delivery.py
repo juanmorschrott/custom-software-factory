@@ -7,6 +7,7 @@ from factory.config import AgentConfig, CiConfig
 from factory.delivery import Delivery, render_failures
 from factory.github import CiStatus, FailedCheck, GitHub, PullRequest
 from factory.models import Ticket
+from factory.secret_scan import SecretInDiff
 from factory.workspace import Workspace
 from tests.fakes import PR_URL, implementation
 
@@ -16,8 +17,9 @@ TICKET = Ticket(id="JUA-9", title="Add pagination", url="https://linear.app/x/JU
 class FakeWorkspace:
     base_branch = "master"
 
-    def __init__(self, changed=True):
+    def __init__(self, changed=True, leak=None):
         self.changed = changed
+        self.leak = leak
         self.calls: list[str] = []
 
     async def for_ticket(self, ticket_id):
@@ -30,6 +32,8 @@ class FakeWorkspace:
 
     async def publish(self, path, ticket_id, message):
         self.calls.append(f"publish {path}")
+        if self.leak:
+            raise SecretInDiff(self.leak)
         return self.changed
 
 
@@ -105,6 +109,18 @@ async def test_success_without_changes_is_blocked(agent):
     impl = await delivery(FakeWorkspace(changed=False)).implement(TICKET, [])
     assert impl.pr_url is None and impl.result.status == "blocked"
     assert "changed no files" in impl.result.blocked_reason
+
+
+async def test_a_secret_in_the_diff_blocks_the_delivery(agent):
+    agent("done")
+    github = FakeGitHub()
+    impl = await delivery(FakeWorkspace(leak=["github-pat in app.py"]), github).implement(
+        TICKET, []
+    )
+    assert impl.pr_url is None and impl.result.status == "blocked"
+    assert "Nothing was pushed" in impl.result.blocked_reason
+    assert "github-pat in app.py" in impl.result.blocked_reason
+    assert github.opened == []
 
 
 async def test_publishing_needs_a_github_token(agent):

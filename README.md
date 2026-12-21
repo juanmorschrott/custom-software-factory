@@ -46,7 +46,7 @@ flowchart LR
 | Guard rails | `factory/agents/runner.py` | Confines file tools to the checkout, blocks publishing from the shell, scrubs secrets |
 | Delivery | `factory/delivery.py`, `workspace.py`, `github.py` | Fresh checkout per ticket, commit and push, pull request, CI status and failed logs |
 | Tracker adapters | `factory/trackers/` | `TrackerAdapter` protocol with Linear (GraphQL) and Jira Cloud (REST) implementations |
-| Store | `factory/store.py` | Agent runs (cost, turns, output) and state transitions |
+| Store | `factory/store.py` | Agent runs, failed ones included (cost, turns, output or error), and state transitions |
 
 ## Ticket lifecycle
 
@@ -153,6 +153,7 @@ Agents read untrusted input (tickets, the target's code, CI logs), so the implem
 | **OS sandbox** (bubblewrap, via the Agent SDK) for every shell command of the implementer | Its own process tree, so the orchestrator's environment and tokens are out of reach; no Anthropic key; network only to the registries in `sandbox.allowed_domains`, never GitHub; writes only to the checkout and build caches. Fails closed and has no per-command opt-out. |
 | **Guard hook** (`PreToolUse`) for file tools | Reading or writing outside the checkout; writing to `.git`. Also a first, cheap filter for `git push`, `curl` and similar. |
 | **Read-only `.git`**, and the factory's git runs with hooks and fsmonitor disabled | Code planted in the checkout running later with the factory's privileges. |
+| **Secret scan of every diff** (gitleaks) before the factory pushes | A secret in the agent's changes reaching the remote, possibly a public one, before human review. On a finding nothing is pushed and the ticket goes back to a human. |
 | **Scrubbed environment** and per-command git credentials | Tracker, GitHub and database secrets reaching the agent process; the token being written to a checkout. |
 | **Least privilege per agent** | Triage has read-only tools; only the orchestrator writes to the tracker and GitHub. |
 
@@ -164,7 +165,7 @@ docker compose run --rm -v "$PWD/scripts:/app/scripts:ro" orchestrator python sc
 
 The sandbox needs user namespaces, so the orchestrator container runs with Docker's default seccomp profile plus the namespace syscalls (`docker/seccomp-agent-sandbox.json`), not unconfined. For a new target stack, add its registries to `sandbox.allowed_domains` and its caches to `sandbox.writable_paths`. Java ignores proxy variables, so `docker/mavenrc` points Maven at the sandbox proxy. Run `factory try` inside the container too: outside it, without bubblewrap, the implementer refuses to start.
 
-Settings and hooks from the target repository are never loaded. Not covered yet: secrets the agent writes into its own diff (the next phase scans the diff before pushing) and a disposable container per run.
+Settings and hooks from the target repository are never loaded. Not covered yet: a disposable container per run.
 
 ## Development
 

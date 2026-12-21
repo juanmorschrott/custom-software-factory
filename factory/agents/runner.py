@@ -122,11 +122,23 @@ def _within(path: Path, directory: Path) -> bool:
     return path == directory or directory in path.parents
 
 
+class AgentFailed(RuntimeError):
+    """An agent run that produced no usable result. Carries the run, cost included."""
+
+    def __init__(self, run: AgentRun, detail: str):
+        super().__init__(f"{run.agent} agent failed: {detail}")
+        run.error = detail[:2000]
+        self.run = run
+
+
 async def run_structured[T: BaseModel](
     *, agent: str, tracker: str, ticket_id: str, prompt: str, schema: type[T],
     options: ClaudeAgentOptions,
 ) -> tuple[T, AgentRun]:  # fmt: skip
-    """Run an agent whose final answer must match `schema`."""
+    """Run an agent whose final answer must match `schema`.
+
+    Raises AgentFailed, which carries the run (cost included) so it can be recorded.
+    """
     options.output_format = {"type": "json_schema", "schema": schema.model_json_schema()}
     options.env = {**SCRUBBED_ENV, **options.env}
     options.setting_sources = []  # never load settings or hooks from the target repo
@@ -134,16 +146,18 @@ async def run_structured[T: BaseModel](
     result = await _final_result(prompt, options)
     run = AgentRun(tracker=tracker, ticket_id=ticket_id, agent=agent, ok=False)
     if result is None:
-        raise RuntimeError(f"{agent} agent failed: no result")
+        raise AgentFailed(run, "no result")
     run.cost_usd = result.total_cost_usd
     run.num_turns = result.num_turns
     run.duration_ms = result.duration_ms
     if result.is_error or result.structured_output is None:
-        detail = result.errors or result.result or result.subtype
-        raise RuntimeError(f"{agent} agent failed: {detail}")
+        raise AgentFailed(run, str(result.errors or result.result or result.subtype))
 
     output = result.structured_output
-    parsed = schema.model_validate(json.loads(output) if isinstance(output, str) else output)
+    try:
+        parsed = schema.model_validate(json.loads(output) if isinstance(output, str) else output)
+    except ValueError as exc:  # ValidationError and JSONDecodeError are ValueErrors
+        raise AgentFailed(run, f"output does not match {schema.__name__}: {exc}") from exc
     run.ok = True
     run.output = parsed.model_dump()
     return parsed, run

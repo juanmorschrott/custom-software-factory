@@ -23,6 +23,10 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
+      - name: install gitleaks (the factory scans diffs with it; tests use it)
+        run: >
+          docker run --rm -v /usr/local/bin:/out --entrypoint cp
+          ghcr.io/gitleaks/gitleaks:v8.30.1 /usr/bin/gitleaks /out/gitleaks
       - name: ruff
         run: |
           uv run ruff check --output-format=github .

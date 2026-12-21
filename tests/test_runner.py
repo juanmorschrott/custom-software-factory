@@ -3,9 +3,9 @@ from datetime import UTC, datetime
 
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
-from factory.agents.runner import SCRUBBED_ENV, format_thread, run_structured
+from factory.agents.runner import SCRUBBED_ENV, AgentFailed, format_thread, run_structured
 from factory.models import Comment
 
 
@@ -81,16 +81,25 @@ async def test_json_string_output_is_parsed(agent):
         ((result(structured_output=None, result="I could not decide"),), "could not decide"),
     ],
 )
-async def test_failed_runs_raise(agent, messages, detail):
+async def test_failed_runs_raise_with_their_run(agent, messages, detail):
     agent(*messages)
-    with pytest.raises(RuntimeError, match=detail):
+    with pytest.raises(AgentFailed, match=detail) as failed:
         await run()
+    assert failed.value.run.ok is False and detail in (failed.value.run.error or "")
+
+
+async def test_a_failed_run_keeps_its_cost(agent):
+    agent(result(is_error=True, subtype="error_max_budget_usd", structured_output=None))
+    with pytest.raises(AgentFailed) as failed:
+        await run()
+    assert (failed.value.run.cost_usd, failed.value.run.num_turns) == (0.02, 3)
 
 
 async def test_output_that_breaks_the_schema_raises(agent):
     agent(result(structured_output={"wrong": "field"}))
-    with pytest.raises(ValidationError):
+    with pytest.raises(AgentFailed, match="does not match Answer") as failed:
         await run()
+    assert failed.value.run.cost_usd == 0.02
 
 
 def test_format_thread():

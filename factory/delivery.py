@@ -13,6 +13,7 @@ from factory.agents.implementer import ImplementationResult, run_implementer
 from factory.config import AgentConfig, CiConfig, SandboxConfig
 from factory.github import CiStatus, GitHub, PullRequest
 from factory.models import Comment, Ticket
+from factory.secret_scan import SecretInDiff
 from factory.store import AgentRun
 from factory.workspace import Workspace, branch_name
 
@@ -81,7 +82,16 @@ class Delivery:
         if self._github is None:
             raise RuntimeError("target.github_token is not set: cannot push or open a PR")
         message = f"{result.pr_title}\n\n{result.summary}\n\nRefs: {ticket.id}"
-        if not await self._workspace.publish(checkout, ticket.id, message):
+        try:
+            published = await self._workspace.publish(checkout, ticket.id, message)
+        except SecretInDiff as leak:
+            result.status = "blocked"
+            result.blocked_reason = (
+                "Nothing was pushed: gitleaks found possible secrets in the changes "
+                f"({', '.join(leak.findings)}). A human should check the checkout."
+            )
+            return Implementation(result, run)
+        if not published:
             result.status = "blocked"
             result.blocked_reason = "The implementer reported success but changed no files."
             return Implementation(result, run)

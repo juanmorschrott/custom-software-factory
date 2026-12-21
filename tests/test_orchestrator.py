@@ -1,6 +1,7 @@
+from factory.agents.runner import AgentFailed
 from factory.models import FactoryState, Ticket
 from factory.orchestrator import MARKER, MAX_ATTEMPTS, Orchestrator
-from factory.store import MemoryStore
+from factory.store import AgentRun, MemoryStore
 from tests.fakes import (
     PR_URL,
     FakeDelivery,
@@ -195,3 +196,11 @@ async def test_open_pull_request_in_review_waits_for_the_human():
     orch, tracker, *_ = make(state=FactoryState.IN_REVIEW, delivery=FakeDelivery(pr_state="open"))
     await orch.tick()
     assert tracker.tickets["1"].state == FactoryState.IN_REVIEW and tracker.posted["1"] == []
+
+
+async def test_a_failed_agent_run_is_recorded_with_its_cost():
+    failed = AgentRun(tracker="fake", ticket_id="1", agent="triage", ok=False, cost_usd=0.4)
+    orch, _, _, store = make(AgentFailed(failed, "error_max_budget_usd"))
+    await orch.tick()
+    assert store.runs == [failed]
+    assert failed.error == "error_max_budget_usd"

@@ -3,7 +3,8 @@
 - `snapshot()`: a read-only view of the base branch, refreshed before each triage.
 - `for_ticket()`: a fresh clone on a new ticket branch for the implementer.
 - `for_fix()`: a fresh clone of the existing ticket branch, to fix its CI.
-- `publish()`: commit whatever the implementer changed and push the branch.
+- `publish()`: commit whatever the implementer changed, scan it for secrets, and
+  push the branch.
 
 The GitHub token is passed per command as an HTTP header, never written to the
 checkout, so agents working inside it cannot read it from .git/config.
@@ -18,6 +19,7 @@ import shutil
 from pathlib import Path
 
 from factory.config import TargetConfig
+from factory.secret_scan import Scanner, SecretInDiff, gitleaks
 
 AUTHOR = ["-c", "user.name=Software Factory", "-c", "user.email=software-factory@users.noreply"]
 # Agents edit the checkout and the factory then runs git in it, outside the
@@ -35,12 +37,13 @@ def branch_name(ticket_id: str) -> str:
 
 
 class Workspace:
-    def __init__(self, config: TargetConfig, url: str | None = None):
+    def __init__(self, config: TargetConfig, url: str | None = None, scan: Scanner = gitleaks):
         self.repo = config.repo
         self.base_branch = config.base_branch
         self._token = config.github_token
         self._root = Path(config.workspaces).resolve()
         self._url = url or f"https://github.com/{config.repo}.git"
+        self._scan = scan
 
     async def snapshot(self) -> Path:
         path = self._root / "base"
@@ -73,7 +76,8 @@ class Workspace:
         """Commit all changes and push the ticket branch.
 
         False if there is nothing new to push: compared with the remote ticket
-        branch when fixing it, with the base branch otherwise.
+        branch when fixing it, with the base branch otherwise. Raises SecretInDiff,
+        and pushes nothing, if the new commits look like they contain a secret.
         """
         branch = branch_name(ticket_id)
         await self._git(path, "add", "-A")
@@ -85,6 +89,8 @@ class Workspace:
         ahead = await self._git(path, "rev-list", "--count", f"{upstream}..HEAD")
         if ahead.strip() == "0":
             return False
+        if findings := await self._scan(await self._git(path, "diff", f"{upstream}..HEAD")):
+            raise SecretInDiff(findings)
         await self._git(path, "push", "--force", "origin", f"HEAD:refs/heads/{branch}", auth=True)
         return True
 

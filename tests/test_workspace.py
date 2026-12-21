@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from factory.config import TargetConfig
+from factory.secret_scan import SecretInDiff
 from factory.workspace import Workspace, branch_name
 
 
@@ -27,11 +28,27 @@ def origin(tmp_path) -> Path:
     return bare
 
 
+class FakeScanner:
+    """Flags diffs containing "SECRET"; remembers what it scanned."""
+
+    def __init__(self):
+        self.scanned: list[str] = []
+
+    async def __call__(self, diff):
+        self.scanned.append(diff)
+        return ["generic-api-key in app.py"] if "SECRET" in diff else []
+
+
 @pytest.fixture
-def workspace(tmp_path, origin):
+def scanner():
+    return FakeScanner()
+
+
+@pytest.fixture
+def workspace(tmp_path, origin, scanner):
     config = TargetConfig(repo="acme/app", base_branch="master",
                           workspaces=str(tmp_path / "ws"))  # fmt: skip
-    return Workspace(config, url=f"file://{origin}")
+    return Workspace(config, url=f"file://{origin}", scan=scanner)
 
 
 def test_branch_name_is_stable_and_safe():
@@ -103,3 +120,25 @@ async def test_publish_never_runs_hooks_planted_in_the_checkout(workspace, tmp_p
 
     assert await workspace.publish(path, "JUA-11", "Add NEW.md") is True
     assert not witness.exists()
+
+
+async def test_publish_scans_the_new_commits_and_never_pushes_a_secret(workspace, scanner, origin):
+    path = await workspace.for_ticket("JUA-12")
+    (path / "app.py").write_text('KEY = "SECRET"\n')
+
+    with pytest.raises(SecretInDiff) as leak:
+        await workspace.publish(path, "JUA-12", "Add app.py")
+    assert leak.value.findings == ["generic-api-key in app.py"]
+    assert '+KEY = "SECRET"' in scanner.scanned[0]
+    assert "factory/jua-12" not in git(origin, "branch", "--list", "factory/jua-12")
+
+
+async def test_a_fix_scans_only_its_own_commits(workspace, scanner):
+    path = await workspace.for_ticket("JUA-13")
+    (path / "a.md").write_text("first\n")
+    await workspace.publish(path, "JUA-13", "First")
+
+    path = await workspace.for_fix("JUA-13")
+    (path / "b.md").write_text("second\n")
+    await workspace.publish(path, "JUA-13", "Fix")
+    assert "b.md" in scanner.scanned[-1] and "a.md" not in scanner.scanned[-1]
