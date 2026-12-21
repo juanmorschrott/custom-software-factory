@@ -114,7 +114,7 @@ class Orchestrator:
         try:
             await handler(ticket)
             self._failures.pop(ticket.id, None)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - one bad ticket must not stop the loop
             await self._record_failure(ticket, exc)
 
     # --- handlers ------------------------------------------------------------

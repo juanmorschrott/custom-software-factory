@@ -35,5 +35,5 @@ def test_target_workflow_state_clears_all_status_labels(states):
 
 
 def test_unmapped_state_is_an_error(states):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="in_review"):
         StateMapping(states).target(FactoryState.IN_REVIEW)

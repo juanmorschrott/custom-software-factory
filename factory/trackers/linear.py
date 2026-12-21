@@ -88,7 +88,8 @@ class LinearTracker:
     name = "linear"
 
     def __init__(self, config: TrackerConfig, transport: httpx.AsyncBaseTransport | None = None):
-        assert config.linear is not None
+        if config.linear is None:
+            raise ValueError("tracker.linear is missing")
         self._cfg = config
         self._team = config.linear.team
         self._mapping = StateMapping(config.states)
@@ -207,7 +208,8 @@ class LinearTracker:
         data = await self._gql(GET, id=ticket_id)
         if data["issue"] is None:
             raise LinearError(f"issue {ticket_id} not found")
-        return data["issue"]["id"]
+        raw_id: str = data["issue"]["id"]
+        return raw_id
 
     async def _gql(self, query: str, **variables: Any) -> dict[str, Any]:
         resp = await self._http.post(self._url, json={"query": query, "variables": variables})
@@ -216,7 +218,8 @@ class LinearTracker:
         body = resp.json()
         if body.get("errors"):
             raise LinearError("; ".join(e.get("message", str(e)) for e in body["errors"]))
-        return body["data"]
+        data: dict[str, Any] = body["data"]
+        return data
 
     def _to_ticket(self, node: dict[str, Any]) -> Ticket:
         labels = [label["name"] for label in node["labels"]["nodes"]]

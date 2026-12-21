@@ -7,6 +7,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import psycopg
+
 from factory.models import FactoryState
 
 log = logging.getLogger(__name__)
@@ -70,7 +72,9 @@ class MemoryStore:
     async def record_run(self, run: AgentRun) -> None:
         self.runs.append(run)
 
-    async def record_transition(self, tracker, ticket_id, src, dst, note=""):
+    async def record_transition(
+        self, tracker: str, ticket_id: str, src: FactoryState, dst: FactoryState, note: str = ""
+    ) -> None:
         self.transitions.append((tracker, ticket_id, src, dst, note))
 
     async def aclose(self) -> None:
@@ -78,13 +82,11 @@ class MemoryStore:
 
 
 class PostgresStore:
-    def __init__(self, conn):
+    def __init__(self, conn: psycopg.AsyncConnection[Any]):
         self._conn = conn
 
     @classmethod
     async def connect(cls, url: str) -> PostgresStore:
-        import psycopg
-
         conn = await psycopg.AsyncConnection.connect(url, autocommit=True)
         await conn.execute(SCHEMA)
         return cls(conn)
@@ -106,7 +108,9 @@ class PostgresStore:
             ),
         )
 
-    async def record_transition(self, tracker, ticket_id, src, dst, note=""):
+    async def record_transition(
+        self, tracker: str, ticket_id: str, src: FactoryState, dst: FactoryState, note: str = ""
+    ) -> None:
         await self._conn.execute(
             "INSERT INTO ticket_events (tracker, ticket_id, from_state, to_state, note)"
             " VALUES (%s, %s, %s, %s, %s)",

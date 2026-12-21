@@ -28,7 +28,7 @@ def test_env_vars_are_expanded_and_unused_tracker_ignored(tmp_path, monkeypatch)
 def test_section_for_kind_is_required(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text("tracker: {kind: jira, states: {}}")
-    with pytest.raises(ValidationError, match="tracker.jira is missing"):
+    with pytest.raises(ValidationError, match=r"tracker\.jira is missing"):
         load_config(path)
 
 

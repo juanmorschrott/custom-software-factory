@@ -15,23 +15,24 @@ import argparse
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 from factory.agents.implementer import run_implementer
-from factory.agents.triage import run_triage
+from factory.agents.triage import TriageResult, run_triage
 from factory.config import FactoryConfig, load_config
 from factory.delivery import Delivery
 from factory.github import GitHub
 from factory.models import Comment, Ticket
-from factory.orchestrator import Orchestrator, render_spec
-from factory.store import open_store
-from factory.trackers import build_tracker
+from factory.orchestrator import Orchestrator, TriageFn, render_spec
+from factory.store import AgentRun, open_store
+from factory.trackers import TrackerAdapter, build_tracker
 from factory.trackers.offline import OfflineTracker
 from factory.workspace import Workspace
 
 
-def _triage_fn(config: FactoryConfig, tracker, workspace: Workspace):
-    async def triage(ticket: Ticket, comments: list[Comment]):
+def _triage_fn(config: FactoryConfig, tracker: TrackerAdapter, workspace: Workspace) -> TriageFn:
+    async def triage(ticket: Ticket, comments: list[Comment]) -> tuple[TriageResult, AgentRun]:
         checkout = await workspace.snapshot()
         return await run_triage(
             tracker, config.agent("triage"), workspace.repo, checkout, ticket, comments
@@ -72,7 +73,7 @@ async def _setup(fix: bool) -> int:
     tracker = build_tracker(config.tracker)
     try:
         problems = await tracker.setup(fix=fix)
-    except Exception as exc:  # auth errors, wrong URL...: show them, not a traceback
+    except Exception as exc:  # noqa: BLE001 - auth errors, wrong URL...: show them, not a traceback
         problems = [f"cannot reach {tracker.name}: {exc}"]
     finally:
         await tracker.aclose()
@@ -91,15 +92,15 @@ async def _try(agent: str, title: str, body: str, spec: str | None) -> None:
 
     if agent == "triage":
         checkout = await workspace.snapshot()
-        result, run = await run_triage(
+        triaged, run = await run_triage(
             tracker, config.agent("triage"), workspace.repo, checkout, ticket, []
         )
-        print(render_spec(result) if result.recommendation != "needs_info" else result.questions)
+        print(render_spec(triaged) if triaged.recommendation != "needs_info" else triaged.questions)
     else:
-        comments = []
+        comments: list[Comment] = []
         if spec:
-            comments.append(Comment(author="factory", body=Path(spec).read_text(),
-                                    created_at="2026-01-01T00:00:00Z"))  # fmt: skip
+            body = await asyncio.to_thread(Path(spec).read_text)
+            comments.append(Comment(author="factory", body=body, created_at=datetime.now(UTC)))
         checkout = await workspace.for_ticket(ticket.id)
         result, run = await run_implementer(
             config.agent("implementer"), checkout, tracker.name, ticket, comments

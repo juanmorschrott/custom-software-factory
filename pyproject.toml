@@ -12,7 +12,16 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.6"]
+dev = [
+    "mypy>=2.5.0",
+    "pip-audit>=2.10.1",
+    "pre-commit>=4.7.0",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.6",
+    "types-pyyaml>=6.0.12.20261220",
+]
 
 [project.scripts]
 factory = "factory.main:main"
@@ -29,9 +38,40 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
+[tool.coverage.run]
+source = ["factory"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
+
+[tool.mypy]
+strict = true
+packages = ["factory"]
+
+[[tool.mypy.overrides]]
+# The SDK's @tool decorator is untyped.
+module = "factory.tools.tracker_tools"
+disallow_untyped_decorators = false
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+select = [
+    "E", "F", "I", "B", "UP",  # pycodestyle, pyflakes, isort, bugbear, pyupgrade
+    "S",                        # bandit: security
+    "ASYNC",                    # blocking calls inside async code
+    "BLE",                      # blind `except Exception`
+    "C4", "SIM", "RET", "PTH",  # simpler comprehensions, branches, returns, pathlib
+    "PT",                       # pytest style
+    "PLE", "PLW", "PLC",        # pylint errors and warnings
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Asserts, fake credentials and running git are fine in tests.
+"tests/**" = ["S101", "S105", "S106", "S603", "S607", "PT018"]

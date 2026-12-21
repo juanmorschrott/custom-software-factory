@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import httpx
 
@@ -47,7 +47,7 @@ class GitHubError(RuntimeError):
 class GitHub:
     def __init__(self, repo: str, token: str, transport: httpx.AsyncBaseTransport | None = None):
         self.repo = repo
-        self._owner = repo.split("/")[0]
+        self._owner = repo.split("/", maxsplit=1)[0]
         self._http = httpx.AsyncClient(
             base_url=f"https://api.github.com/repos/{repo}",
             headers={
@@ -67,12 +67,14 @@ class GitHub:
                 f"/pulls/{existing['number']}", json={"title": title, "body": body}
             )
             self._check(resp)
-            return existing["html_url"]
+            url: str = existing["html_url"]
+            return url
         resp = await self._http.post(
             "/pulls", json={"title": title, "head": branch, "base": base, "body": body}
         )
         self._check(resp)
-        return resp.json()["html_url"]
+        created: str = resp.json()["html_url"]
+        return created
 
     async def pull_request(self, branch: str) -> PullRequest | None:
         """The most recent PR for `branch`, whatever its state."""
@@ -93,7 +95,7 @@ class GitHub:
         runs = resp.json()["check_runs"]
         if not runs:
             age = datetime.now(UTC) - await self._commit_date(sha)
-            state = "none" if age.total_seconds() > no_checks_grace_seconds else "pending"
+            state: CiState = "none" if age.total_seconds() > no_checks_grace_seconds else "pending"
             return CiStatus(state)
         if any(r["status"] != "completed" for r in runs):
             return CiStatus("pending", len(runs))
@@ -125,7 +127,7 @@ class GitHub:
         date = resp.json()["commit"]["committer"]["date"]
         return datetime.fromisoformat(date.replace("Z", "+00:00"))
 
-    async def _find(self, branch: str, state: str) -> dict | None:
+    async def _find(self, branch: str, state: str) -> dict[str, Any] | None:
         resp = await self._http.get(
             "/pulls", params={"head": f"{self._owner}:{branch}", "state": state, "per_page": 1}
         )
@@ -153,7 +155,7 @@ def tail_log(text: str, max_lines: int = 200, max_chars: int = 15_000) -> str:
     return kept[-max_chars:]
 
 
-def _check_output(run: dict) -> str:
+def _check_output(run: dict[str, Any]) -> str:
     output = run.get("output") or {}
     return "\n".join(
         p for p in (output.get("title"), output.get("summary"), output.get("text")) if p

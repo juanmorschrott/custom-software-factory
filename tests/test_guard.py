@@ -5,7 +5,8 @@ from factory.agents.runner import workspace_guard
 
 async def decide(root, tool, **tool_input):
     [matcher] = workspace_guard(root)["PreToolUse"]
-    out = await matcher.hooks[0]({"tool_name": tool, "tool_input": tool_input}, None, None)
+    hook_input = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input}
+    out = await matcher.hooks[0](hook_input, None, None)
     return (out.get("hookSpecificOutput") or {}).get("permissionDecision", "allow")
 
 

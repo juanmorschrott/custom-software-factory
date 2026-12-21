@@ -93,7 +93,9 @@ def _expand(value: object) -> object:
 def load_config(path: str | Path | None = None) -> FactoryConfig:
     path = Path(path or os.environ.get("FACTORY_CONFIG", "config.yaml"))
     data = _expand(yaml.safe_load(path.read_text()))
-    tracker = data.get("tracker", {})
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must be a YAML mapping")
+    tracker = data.get("tracker") or {}
     for kind in ("linear", "jira"):
         if tracker.get("kind") != kind:
             tracker.pop(kind, None)

@@ -7,32 +7,45 @@ import re
 from pathlib import Path
 from typing import Any
 
-from claude_agent_sdk import ClaudeAgentOptions, HookMatcher, ResultMessage, query
+from claude_agent_sdk import (
+    ClaudeAgentOptions,
+    HookContext,
+    HookInput,
+    HookJSONOutput,
+    HookMatcher,
+    ResultMessage,
+    query,
+)
+from claude_agent_sdk.types import HookEvent
 from pydantic import BaseModel
 
+from factory.models import Comment
 from factory.store import AgentRun
 
 # Secrets the agent's process must not inherit. The Anthropic key stays: the
 # agent itself needs it. See "Security model" in the README.
-SCRUBBED_ENV = {
-    name: ""
-    for name in ("LINEAR_API_KEY", "JIRA_API_TOKEN", "GITHUB_TOKEN", "DATABASE_URL", "GH_TOKEN")
-}
+SCRUBBED_ENV = dict.fromkeys(
+    ("LINEAR_API_KEY", "JIRA_API_TOKEN", "GITHUB_TOKEN", "DATABASE_URL", "GH_TOKEN"), ""
+)
 
 FILE_TOOLS = {"Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit"}
 FORBIDDEN_COMMANDS = re.compile(r"\bgit\s+(push|remote|config)\b|\bgh\s|\bcurl\b|\bwget\b")
 
 
-def workspace_guard(root: Path) -> dict[str, list[HookMatcher]]:
+def workspace_guard(root: Path) -> dict[HookEvent, list[HookMatcher]]:
     """PreToolUse hook: file tools stay inside `root`; no publishing from Bash.
 
     Committing, pushing and opening PRs are done by the orchestrator, not by agents.
     """
     root = root.resolve()
 
-    async def guard(hook_input: dict[str, Any], _tool_use_id: str | None, _ctx: Any) -> dict:
-        tool = hook_input.get("tool_name", "")
-        args = hook_input.get("tool_input") or {}
+    async def guard(
+        hook_input: HookInput, _tool_use_id: str | None, _ctx: HookContext
+    ) -> HookJSONOutput:
+        if hook_input["hook_event_name"] != "PreToolUse":
+            return {}
+        tool = hook_input["tool_name"]
+        args: dict[str, Any] = hook_input["tool_input"] or {}
         reason = None
         if tool in FILE_TOOLS:
             for key in ("file_path", "path", "notebook_path"):
@@ -94,7 +107,7 @@ async def run_structured[T: BaseModel](
     return parsed, run
 
 
-def format_thread(comments: list) -> str:
+def format_thread(comments: list[Comment]) -> str:
     return (
         "\n\n".join(f"**{c.author}** ({c.created_at:%Y-%m-%d %H:%M}):\n{c.body}" for c in comments)
         or "_no comments_"

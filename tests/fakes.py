@@ -44,17 +44,17 @@ class FakeTracker:
 
 
 def triage_result(recommendation="implement", **overrides) -> TriageResult:
-    data = dict(
-        recommendation=recommendation,
-        rationale="clear request",
-        kind="feature",
-        size="S",
-        affected_areas=["api"],
-        summary="Add a health endpoint",
-        spec="GET /health -> 200",
-        acceptance_criteria=["returns 200"],
-        questions=["Which port?"] if recommendation == "needs_info" else [],
-    )
+    data = {
+        "recommendation": recommendation,
+        "rationale": "clear request",
+        "kind": "feature",
+        "size": "S",
+        "affected_areas": ["api"],
+        "summary": "Add a health endpoint",
+        "spec": "GET /health -> 200",
+        "acceptance_criteria": ["returns 200"],
+        "questions": ["Which port?"] if recommendation == "needs_info" else [],
+    }
     data.update(overrides)
     return TriageResult(**data)
 

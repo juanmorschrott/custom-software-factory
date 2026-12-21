@@ -22,7 +22,7 @@ def make(*results, state=FactoryState.NEW, delivery=None):
 
 
 async def test_new_ticket_is_triaged_into_needs_approval():
-    orch, tracker, triage, store = make(triage_result("implement"))
+    orch, tracker, _, store = make(triage_result("implement"))
     await orch.tick()
 
     assert tracker.tickets["1"].state == FactoryState.NEEDS_APPROVAL
@@ -103,7 +103,7 @@ async def test_red_ci_is_fixed_by_the_implementer_before_review():
     delivery = FakeDelivery(
         pr_state="open", ci=[ci("failure"), ci("success")], fixes=[implementation("done")]
     )
-    orch, tracker, _, store = make(state=FactoryState.IN_PROGRESS, delivery=delivery)
+    orch, tracker, *_ = make(state=FactoryState.IN_PROGRESS, delivery=delivery)
 
     await orch.tick()
     assert [c.failed[0].log for c in delivery.fixed] == ["FAILED"]

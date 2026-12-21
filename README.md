@@ -1,5 +1,7 @@
 # Custom Software Factory
 
+[![CI](https://github.com/juanmorschrott/custom-software-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/juanmorschrott/custom-software-factory/actions/workflows/ci.yml)
+
 A minimal, working AI software factory: tickets go in, pull requests with green CI come out.
 
 Built on the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview), it watches your issue tracker (**Linear** or **Jira Cloud**), lets AI agents triage and implement the work on **any GitHub repository**, and keeps humans in control of every decision that matters. Deliberately small: a proof of concept you can read in an afternoon.
@@ -155,10 +157,12 @@ This is an MVP; the boundaries are explicit rather than airtight.
 
 ```bash
 uv sync
-uv run pytest                          # fake trackers and agents, local git: no network, no tokens
-uv run ruff check . && uv run ruff format .
+uv run pre-commit install              # ruff, mypy, gitleaks, hadolint on every commit
+uv run pytest --cov                    # fakes and local git: no network, no tokens
 uv run factory once -v                 # one polling cycle
 ```
+
+CI runs on every push and pull request: ruff, `mypy --strict`, pytest with an 80% coverage gate, gitleaks over the full history, `pip-audit`, hadolint and an image build. Actions and base images are pinned by SHA and digest and kept current by Dependabot. Conventions for contributors, human or AI, are in [`AGENTS.md`](AGENTS.md).
 
 Supporting a new tracker means implementing the seven methods of `TrackerAdapter` in `factory/trackers/base.py`.
 
@@ -168,6 +172,7 @@ Supporting a new tracker means implementing the seven methods of `TrackerAdapter
 - [x] Triage agent that reads the target repository
 - [x] Implementer agent: fresh checkout, checks, branch and pull request
 - [x] Wait for CI, feed failed job logs back to the implementer
+- [x] CI for the factory itself: lint, strict types, coverage gate, secret and dependency scans
 - [ ] Reviewer agent
 - [ ] One disposable container per implementation
 - [ ] Webhooks instead of polling

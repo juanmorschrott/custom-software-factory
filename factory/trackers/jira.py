@@ -28,7 +28,8 @@ class JiraTracker:
     name = "jira"
 
     def __init__(self, config: TrackerConfig, transport: httpx.AsyncBaseTransport | None = None):
-        assert config.jira is not None
+        if config.jira is None:
+            raise ValueError("tracker.jira is missing")
         self._cfg = config
         self._project = config.jira.project
         self._site = config.jira.url.rstrip("/")
@@ -161,11 +162,11 @@ def adf_to_text(node: Any) -> str:
         return node
     kind = node.get("type")
     if kind == "text":
-        return node.get("text", "")
+        return str(node.get("text", ""))
     if kind == "hardBreak":
         return "\n"
     if kind in ("mention", "emoji"):
-        return (node.get("attrs") or {}).get("text", "")
+        return str((node.get("attrs") or {}).get("text", ""))
     inner = "".join(adf_to_text(child) for child in node.get("content", []))
     if kind == "listItem":
         return f"- {inner.strip()}\n"
@@ -174,19 +175,26 @@ def adf_to_text(node: Any) -> str:
     return inner
 
 
+_JIRA_MARKUP = [
+    (r"^- \[ \] ", "* "),  # checklist -> bullet
+    (r"^- ", "* "),
+    (r"^\d+\. ", "# "),
+    (r"\*\*(.+?)\*\*", r"*\1*"),  # bold
+    (r"`([^`]+)`", r"{{\1}}"),  # inline code
+]
+
+
 def markdown_to_jira(text: str) -> str:
     """Convert the small Markdown subset the factory writes to Jira wiki markup."""
     out = []
-    for line in text.splitlines():
-        if re.fullmatch(r"\|[\s\-:|]+\|", line.strip()):
+    for raw in text.splitlines():
+        if re.fullmatch(r"\|[\s\-:|]+\|", raw.strip()):
             continue  # table separator row
+        line = raw
         if m := re.match(r"^(#{1,6})\s+(.*)", line):
             line = f"h{len(m.group(1))}. {m.group(2)}"
-        line = re.sub(r"^- \[ \] ", "* ", line)
-        line = re.sub(r"^- ", "* ", line)
-        line = re.sub(r"^\d+\. ", "# ", line)
-        line = re.sub(r"\*\*(.+?)\*\*", r"*\1*", line)
-        line = re.sub(r"`([^`]+)`", r"{{\1}}", line)
+        for pattern, replacement in _JIRA_MARKUP:
+            line = re.sub(pattern, replacement, line)
         out.append(line)
     # The first table row after a heading is the header: || a || b ||
     for i, line in enumerate(out):
