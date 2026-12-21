@@ -1,0 +1,232 @@
+"""Linear adapter (GraphQL API).
+
+Tickets are issues of one team carrying the trigger label. Ticket.id is the
+human identifier (ENG-123); Linear's `issue(id:)` accepts it directly.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from factory.config import TrackerConfig
+from factory.models import Comment, FactoryState, Ticket
+from factory.trackers.mapping import StateMapping
+
+ISSUE_FIELDS = """
+fragment IssueFields on Issue {
+  id identifier title description url updatedAt
+  creator { name }
+  state { name }
+  labels { nodes { id name } }
+}
+"""
+
+POLL = (
+    ISSUE_FIELDS
+    + """
+query Poll($team: String!, $label: String!) {
+  issues(first: 50, filter: {
+    team: { key: { eq: $team } }
+    labels: { some: { name: { eq: $label } } }
+    state: { type: { nin: ["completed", "canceled"] } }
+  }) { nodes { ...IssueFields } }
+}"""
+)
+
+GET = ISSUE_FIELDS + "query Get($id: String!) { issue(id: $id) { ...IssueFields } }"
+
+COMMENTS = """
+query Comments($id: String!) {
+  issue(id: $id) { comments(first: 100) { nodes { body createdAt user { name } } } }
+}"""
+
+COMMENT = """
+mutation Comment($issueId: String!, $body: String!) {
+  commentCreate(input: { issueId: $issueId, body: $body }) { success }
+}"""
+
+TRANSITION_CONTEXT = """
+query Ctx($id: String!, $names: [String!]!) {
+  issue(id: $id) {
+    id
+    labels { nodes { id name } }
+    team { id states { nodes { id name } } }
+  }
+  issueLabels(first: 100, filter: { name: { in: $names } }) {
+    nodes { id name team { id } }
+  }
+}"""
+
+UPDATE = """
+mutation Update($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) { success }
+}"""
+
+TEAM = """
+query Team($key: String!) {
+  teams(filter: { key: { eq: $key } }) { nodes { id name states { nodes { name } } } }
+}"""
+
+LABELS = """
+query Labels($names: [String!]!) {
+  issueLabels(first: 100, filter: { name: { in: $names } }) { nodes { name team { id } } }
+}"""
+
+CREATE_LABEL = """
+mutation CreateLabel($input: IssueLabelCreateInput!) {
+  issueLabelCreate(input: $input) { success }
+}"""
+
+
+class LinearError(RuntimeError):
+    pass
+
+
+class LinearTracker:
+    name = "linear"
+
+    def __init__(self, config: TrackerConfig, transport: httpx.AsyncBaseTransport | None = None):
+        assert config.linear is not None
+        self._cfg = config
+        self._team = config.linear.team
+        self._mapping = StateMapping(config.states)
+        key = config.linear.api_key
+        # Personal API keys go as-is; OAuth access tokens as Bearer.
+        auth = key if key.startswith("lin_api_") else f"Bearer {key}"
+        self._http = httpx.AsyncClient(
+            headers={"Authorization": auth, "Content-Type": "application/json"},
+            timeout=20,
+            transport=transport,
+        )
+        self._url = config.linear.api_url
+
+    # --- reading -------------------------------------------------------------
+
+    async def poll(self) -> list[Ticket]:
+        data = await self._gql(POLL, team=self._team, label=self._cfg.trigger_label)
+        return [self._to_ticket(node) for node in data["issues"]["nodes"]]
+
+    async def get(self, ticket_id: str) -> Ticket:
+        data = await self._gql(GET, id=ticket_id)
+        if data["issue"] is None:
+            raise LinearError(f"issue {ticket_id} not found")
+        return self._to_ticket(data["issue"])
+
+    async def comments(self, ticket_id: str) -> list[Comment]:
+        data = await self._gql(COMMENTS, id=ticket_id)
+        nodes = data["issue"]["comments"]["nodes"]
+        comments = [
+            Comment(
+                author=(n.get("user") or {}).get("name", "integration"),
+                body=n["body"],
+                created_at=n["createdAt"],
+            )
+            for n in nodes
+        ]
+        return sorted(comments, key=lambda c: c.created_at)
+
+    # --- writing -------------------------------------------------------------
+
+    async def comment(self, ticket_id: str, body: str) -> None:
+        issue = await self._raw_id(ticket_id)
+        data = await self._gql(COMMENT, issueId=issue, body=body)
+        if not data["commentCreate"]["success"]:
+            raise LinearError(f"could not comment on {ticket_id}")
+
+    async def transition(self, ticket_id: str, state: FactoryState) -> None:
+        target = self._mapping.target(state)
+        names = [self._cfg.trigger_label, *self._mapping.status_labels]
+        ctx = await self._gql(TRANSITION_CONTEXT, id=ticket_id, names=names)
+        issue = ctx["issue"]
+        team_id = issue["team"]["id"]
+
+        labels = {n["name"]: n["id"] for n in issue["labels"]["nodes"]}
+        for name in target.remove_labels:
+            labels.pop(name, None)
+        if target.add_label:
+            usable = {
+                n["name"]: n["id"]
+                for n in ctx["issueLabels"]["nodes"]
+                if n["team"] is None or n["team"]["id"] == team_id
+            }
+            if target.add_label not in usable:
+                raise LinearError(f"label '{target.add_label}' missing: run `factory setup --fix`")
+            labels[target.add_label] = usable[target.add_label]
+
+        update: dict[str, Any] = {"labelIds": list(labels.values())}
+        if target.workflow_state:
+            states = {s["name"].casefold(): s["id"] for s in issue["team"]["states"]["nodes"]}
+            state_id = states.get(target.workflow_state.casefold())
+            if state_id is None:
+                raise LinearError(
+                    f"workflow state '{target.workflow_state}' does not exist in team {self._team}"
+                )
+            update["stateId"] = state_id
+
+        data = await self._gql(UPDATE, id=issue["id"], input=update)
+        if not data["issueUpdate"]["success"]:
+            raise LinearError(f"could not move {ticket_id} to {state}")
+
+    # --- setup ---------------------------------------------------------------
+
+    async def setup(self, fix: bool = False) -> list[str]:
+        problems: list[str] = []
+        teams = (await self._gql(TEAM, key=self._team))["teams"]["nodes"]
+        if not teams:
+            return [f"team with key '{self._team}' not found (check tracker.linear.team)"]
+        team = teams[0]
+
+        existing_states = {s["name"].casefold() for s in team["states"]["nodes"]}
+        for name in self._mapping.workflow_states:
+            if name.casefold() not in existing_states:
+                problems.append(
+                    f"workflow state '{name}' missing in team {self._team}: create it in Linear "
+                    "or map that factory state to a label in config.yaml"
+                )
+
+        wanted = [self._cfg.trigger_label, *sorted(self._mapping.status_labels)]
+        found = (await self._gql(LABELS, names=wanted))["issueLabels"]["nodes"]
+        have = {n["name"] for n in found if n["team"] is None or n["team"]["id"] == team["id"]}
+        for name in wanted:
+            if name in have:
+                continue
+            if fix:
+                await self._gql(CREATE_LABEL, input={"name": name, "teamId": team["id"]})
+            else:
+                problems.append(f"label '{name}' missing (run with --fix to create it)")
+        return problems
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    # --- helpers -------------------------------------------------------------
+
+    async def _raw_id(self, ticket_id: str) -> str:
+        data = await self._gql(GET, id=ticket_id)
+        if data["issue"] is None:
+            raise LinearError(f"issue {ticket_id} not found")
+        return data["issue"]["id"]
+
+    async def _gql(self, query: str, **variables: Any) -> dict[str, Any]:
+        resp = await self._http.post(self._url, json={"query": query, "variables": variables})
+        if resp.status_code >= 400 and "errors" not in resp.text:
+            resp.raise_for_status()
+        body = resp.json()
+        if body.get("errors"):
+            raise LinearError("; ".join(e.get("message", str(e)) for e in body["errors"]))
+        return body["data"]
+
+    def _to_ticket(self, node: dict[str, Any]) -> Ticket:
+        labels = [label["name"] for label in node["labels"]["nodes"]]
+        return Ticket(
+            id=node["identifier"],
+            title=node["title"],
+            description=node.get("description") or "",
+            labels=labels,
+            state=self._mapping.resolve(node["state"]["name"], labels),
+            url=node.get("url", ""),
+            author=(node.get("creator") or {}).get("name", ""),
+            updated_at=node.get("updatedAt"),
+        )

@@ -1,0 +1,80 @@
+"""Load config.yaml, expanding ${VAR} from the environment."""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, Field, model_validator
+
+from factory.models import FactoryState
+
+_VAR = re.compile(r"\$\{([A-Z0-9_]+)\}")
+
+
+class LinearConfig(BaseModel):
+    api_key: str
+    team: str = Field(description="Team key, e.g. ENG (the prefix of ENG-123)")
+    api_url: str = "https://api.linear.app/graphql"
+
+
+class JiraConfig(BaseModel):
+    url: str = Field(description="https://<your-site>.atlassian.net")
+    email: str
+    api_token: str
+    project: str = Field(description="Project key, e.g. ENG")
+
+
+class TrackerConfig(BaseModel):
+    kind: Literal["linear", "jira"]
+    trigger_label: str = "factory"
+    # Factory state -> "Workflow State Name" or "label:<label name>" (see trackers/mapping.py)
+    states: dict[FactoryState, str]
+    linear: LinearConfig | None = None
+    jira: JiraConfig | None = None
+
+    @model_validator(mode="after")
+    def _section_for_kind(self) -> TrackerConfig:
+        if getattr(self, self.kind) is None:
+            raise ValueError(f"tracker.kind is '{self.kind}' but tracker.{self.kind} is missing")
+        return self
+
+
+class AgentConfig(BaseModel):
+    model: str = "claude-sonnet-5-5"
+    max_turns: int = 10
+    max_budget_usd: float = 0.5
+
+
+class FactoryConfig(BaseModel):
+    poll_interval_seconds: int = 15
+    tracker: TrackerConfig
+    agents: dict[str, AgentConfig] = Field(default_factory=dict)
+    database_url: str | None = None
+
+    def agent(self, name: str) -> AgentConfig:
+        return self.agents.get(name, AgentConfig())
+
+
+def _expand(value: object) -> object:
+    if isinstance(value, str):
+        return _VAR.sub(lambda m: os.environ.get(m.group(1), ""), value)
+    if isinstance(value, dict):
+        return {k: _expand(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand(v) for v in value]
+    return value
+
+
+def load_config(path: str | Path | None = None) -> FactoryConfig:
+    path = Path(path or os.environ.get("FACTORY_CONFIG", "config.yaml"))
+    data = _expand(yaml.safe_load(path.read_text()))
+    tracker = data.get("tracker", {})
+    for kind in ("linear", "jira"):
+        if tracker.get("kind") != kind:
+            tracker.pop(kind, None)
+    data.setdefault("database_url", os.environ.get("DATABASE_URL"))
+    return FactoryConfig.model_validate(data)

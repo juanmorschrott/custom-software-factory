@@ -1,0 +1,36 @@
+# Software factory configuration. ${VAR} is read from the environment (.env).
+poll_interval_seconds: 30
+
+tracker:
+  kind: linear             # linear | jira
+  trigger_label: factory   # only tickets with this label enter the factory
+
+  # Factory state -> where it lives in the tracker:
+  #   "In Progress"            a workflow state (Linear) / status (Jira) that must exist
+  #   "label:factory-approved" a label (created by `factory setup --fix` in Linear;
+  #                            free-form in Jira)
+  # Human gates default to labels, so no workflow changes are needed to start.
+  states:
+    needs_info: "label:factory-needs-info"
+    needs_approval: "label:factory-needs-approval"
+    approved: "label:factory-approved"
+    in_progress: "In Progress"
+    in_review: "In Review"
+    done: "Done"
+    rejected: "Canceled"
+
+  linear:
+    api_key: ${LINEAR_API_KEY}
+    team: ENG              # team key: the prefix of ENG-123
+
+  jira:
+    url: ${JIRA_URL}
+    email: ${JIRA_EMAIL}
+    api_token: ${JIRA_API_TOKEN}
+    project: ENG           # project key
+
+agents:
+  triage:
+    model: claude-sonnet-5-5
+    max_turns: 10
+    max_budget_usd: 0.50

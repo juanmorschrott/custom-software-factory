@@ -1,0 +1,36 @@
+name: software-factory
+
+services:
+  # Factory state and agent run history.
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: factory
+      POSTGRES_PASSWORD: factory
+      POSTGRES_DB: factory
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Polling loop + state machine + agents (Claude Agent SDK).
+  orchestrator:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://factory:factory@postgres:5432/factory
+      FACTORY_CONFIG: /app/config.yaml
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
