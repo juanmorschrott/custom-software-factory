@@ -54,7 +54,7 @@ def agent(monkeypatch):
     calls = []
 
     def install(status="done"):
-        async def fake(config, checkout, tracker_name, ticket, comments, ci_failures=None):
+        async def fake(config, sandbox, checkout, tracker_name, ticket, comments, ci_failures=None):
             calls.append((checkout, ci_failures))
             impl = implementation(status)
             return impl.result, impl.run

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from factory.agents.implementer import ImplementationResult, run_implementer
-from factory.config import AgentConfig, CiConfig
+from factory.config import AgentConfig, CiConfig, SandboxConfig
 from factory.github import CiStatus, GitHub, PullRequest
 from factory.models import Comment, Ticket
 from factory.store import AgentRun
@@ -32,17 +32,19 @@ class Delivery:
         config: AgentConfig,
         tracker_name: str,
         ci: CiConfig | None = None,
+        sandbox: SandboxConfig | None = None,
     ):
         self._workspace = workspace
         self._github = github
         self._config = config
         self._tracker_name = tracker_name
         self._ci = ci or CiConfig()
+        self._sandbox = sandbox or SandboxConfig()
 
     async def implement(self, ticket: Ticket, comments: list[Comment]) -> Implementation:
         checkout = await self._workspace.for_ticket(ticket.id)
         result, run = await run_implementer(
-            self._config, checkout, self._tracker_name, ticket, comments
+            self._config, self._sandbox, checkout, self._tracker_name, ticket, comments
         )
         return await self._deliver(ticket, checkout, result, run)
 
@@ -50,7 +52,13 @@ class Delivery:
         """Run the implementer on the existing branch with the CI failures."""
         checkout = await self._workspace.for_fix(ticket.id)
         result, run = await run_implementer(
-            self._config, checkout, self._tracker_name, ticket, comments, render_failures(ci)
+            self._config,
+            self._sandbox,
+            checkout,
+            self._tracker_name,
+            ticket,
+            comments,
+            render_failures(ci),
         )
         return await self._deliver(ticket, checkout, result, run)
 

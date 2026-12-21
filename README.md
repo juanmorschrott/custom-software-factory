@@ -109,7 +109,8 @@ Fittingly, those first two can be the factory's first two tickets.
 
 ```bash
 uv run factory try triage    --title "Add a health endpoint" --body "..."
-uv run factory try implement --title "Add a health endpoint" --spec spec.md
+docker compose run --rm orchestrator \
+  factory try implement --title "Add a health endpoint"   # sandboxed: run it in the container
 ```
 
 ## Configuration
@@ -145,13 +146,25 @@ agents:
 
 ## Security model
 
-This is an MVP; the boundaries are explicit rather than airtight.
+Agents read untrusted input (tickets, the target's code, CI logs), so the implementer is treated as potentially hostile. Each layer below is enforced by code or the OS, not by the prompt.
 
-- **Triage** has read-only tools (`Read`, `Glob`, `Grep`) and read-only tracker tools.
-- **Implementer** can edit files and run shell commands, but only inside its checkout. A `PreToolUse` hook denies file access outside it and blocks `git push`, `curl` and similar. This is a seatbelt, not a sandbox.
-- Tracker, GitHub and database credentials are removed from the agents' environment, and the GitHub token is never written to a checkout. The Anthropic key stays, because the agent needs it.
-- Settings and hooks from the target repository are never loaded.
-- For untrusted tickets or repositories, run each implementation in its own disposable container with no credentials. That is the natural next step.
+| Layer | What it stops |
+|---|---|
+| **OS sandbox** (bubblewrap, via the Agent SDK) for every shell command of the implementer | Its own process tree, so the orchestrator's environment and tokens are out of reach; no Anthropic key; network only to the registries in `sandbox.allowed_domains`, never GitHub; writes only to the checkout and build caches. Fails closed and has no per-command opt-out. |
+| **Guard hook** (`PreToolUse`) for file tools | Reading or writing outside the checkout; writing to `.git`. Also a first, cheap filter for `git push`, `curl` and similar. |
+| **Read-only `.git`**, and the factory's git runs with hooks and fsmonitor disabled | Code planted in the checkout running later with the factory's privileges. |
+| **Scrubbed environment** and per-command git credentials | Tracker, GitHub and database secrets reaching the agent process; the token being written to a checkout. |
+| **Least privilege per agent** | Triage has read-only tools; only the orchestrator writes to the tracker and GitHub. |
+
+`scripts/sandbox_probe.py` checks this against a live agent: it attempts each attack and confirms the target still builds.
+
+```bash
+docker compose run --rm -v "$PWD/scripts:/app/scripts:ro" orchestrator python scripts/sandbox_probe.py --builds
+```
+
+The sandbox needs user namespaces, so the orchestrator container runs with Docker's default seccomp profile plus the namespace syscalls (`docker/seccomp-agent-sandbox.json`), not unconfined. For a new target stack, add its registries to `sandbox.allowed_domains` and its caches to `sandbox.writable_paths`. Java ignores proxy variables, so `docker/mavenrc` points Maven at the sandbox proxy. Run `factory try` inside the container too: outside it, without bubblewrap, the implementer refuses to start.
+
+Settings and hooks from the target repository are never loaded. Not covered yet: secrets the agent writes into its own diff (the next phase scans the diff before pushing) and a disposable container per run.
 
 ## Development
 
@@ -174,5 +187,6 @@ Supporting a new tracker means implementing the seven methods of `TrackerAdapter
 - [x] Wait for CI, feed failed job logs back to the implementer
 - [x] CI for the factory itself: lint, strict types, coverage gate, secret and dependency scans
 - [ ] Reviewer agent
+- [x] OS sandbox for the implementer's shell commands
 - [ ] One disposable container per implementation
 - [ ] Webhooks instead of polling

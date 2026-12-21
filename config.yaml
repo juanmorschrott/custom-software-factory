@@ -44,6 +44,20 @@ ci:
   max_fix_attempts: 2           # then a human takes over, with the failures listed
   no_checks_grace_seconds: 120  # no checks after this long: the repo has no CI
 
+# OS sandbox (bubblewrap) for the implementer's shell commands: its own process
+# tree, no credentials, and network only to these hosts. Never add github.com:
+# the factory pushes, agents do not. Adjust both lists to the target's stack.
+sandbox:
+  enabled: true
+  allowed_domains:
+    - repo.maven.apache.org   # Maven wrapper and dependencies
+    - repo1.maven.org
+    - registry.npmjs.org      # npm ci
+  writable_paths:
+    - ~/.m2                   # Maven cache
+    - ~/.npm                  # npm cache
+    - /tmp
+
 agents:
   triage:
     model: claude-sonnet-5-5

@@ -16,9 +16,10 @@ from claude_agent_sdk import (
     ResultMessage,
     query,
 )
-from claude_agent_sdk.types import HookEvent
+from claude_agent_sdk.types import HookEvent, SandboxSettings
 from pydantic import BaseModel
 
+from factory.config import SandboxConfig
 from factory.models import Comment
 from factory.store import AgentRun
 
@@ -28,8 +29,37 @@ SCRUBBED_ENV = dict.fromkeys(
     ("LINEAR_API_KEY", "JIRA_API_TOKEN", "GITHUB_TOKEN", "DATABASE_URL", "GH_TOKEN"), ""
 )
 
+# The agent itself needs this one, its shell commands do not.
+SANDBOX_HIDDEN_ENV = ["ANTHROPIC_API_KEY"]
+
+
+def sandbox_settings(config: SandboxConfig, checkout: Path) -> SandboxSettings:
+    """Bubblewrap sandbox for Bash: fail closed, no escape hatch, allowlisted network.
+
+    `.git` stays read-only: the factory runs git outside the sandbox, with its
+    tokens, so a hook or config written by the agent would run there.
+    """
+    return {
+        "enabled": config.enabled,
+        "failIfUnavailable": True,  # never fall back to running commands unsandboxed
+        "allowUnsandboxedCommands": False,  # the agent cannot opt out per command
+        "autoAllowBashIfSandboxed": True,
+        "network": {"allowedDomains": config.allowed_domains},
+        "filesystem": {
+            "allowWrite": config.writable_paths,
+            "denyWrite": [str(checkout.resolve() / ".git")],
+        },
+        "credentials": {"envVars": [{"name": n, "mode": "deny"} for n in SANDBOX_HIDDEN_ENV]},
+    }
+
+
 FILE_TOOLS = {"Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit"}
-FORBIDDEN_COMMANDS = re.compile(r"\bgit\s+(push|remote|config)\b|\bgh\s|\bcurl\b|\bwget\b")
+WRITE_TOOLS = {"Write", "Edit", "NotebookEdit"}
+# A first, cheap line of defence: the sandbox is what actually enforces this.
+# Matches git subcommands after options too (`git -C . push`).
+FORBIDDEN_COMMANDS = re.compile(
+    r"\bgit\b[^;&|\n]*?\s(push|remote|config)\b|\bgh\s|\bcurl\b|\bwget\b"
+)
 
 
 def workspace_guard(root: Path) -> dict[HookEvent, list[HookMatcher]]:
@@ -49,8 +79,13 @@ def workspace_guard(root: Path) -> dict[HookEvent, list[HookMatcher]]:
         reason = None
         if tool in FILE_TOOLS:
             for key in ("file_path", "path", "notebook_path"):
-                if args.get(key) and not _inside(root, args[key]):
+                if not args.get(key):
+                    continue
+                path = _resolve(root, args[key])
+                if not _within(path, root):
                     reason = f"{args[key]} is outside the workspace {root}"
+                elif tool in WRITE_TOOLS and _within(path, root / ".git"):
+                    reason = "the .git directory is read-only: the factory commits"
             pattern = args.get("pattern", "")
             if tool == "Glob" and (pattern.startswith("/") or ".." in pattern):
                 reason = "glob patterns must be relative to the workspace"
@@ -69,10 +104,14 @@ def workspace_guard(root: Path) -> dict[HookEvent, list[HookMatcher]]:
     return {"PreToolUse": [HookMatcher(matcher=None, hooks=[guard])]}
 
 
-def _inside(root: Path, raw: str) -> bool:
+def _resolve(root: Path, raw: str) -> Path:
+    """The real path an agent's argument points at (relative to its checkout)."""
     path = Path(raw)
-    path = (path if path.is_absolute() else root / path).resolve()
-    return path == root or root in path.parents
+    return (path if path.is_absolute() else root / path).resolve()
+
+
+def _within(path: Path, directory: Path) -> bool:
+    return path == directory or directory in path.parents
 
 
 async def run_structured[T: BaseModel](

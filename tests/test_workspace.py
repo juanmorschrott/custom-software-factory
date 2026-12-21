@@ -90,3 +90,16 @@ async def test_fix_builds_on_the_pushed_branch(workspace, origin):
     assert await workspace.publish(path, "JUA-10", "Fix CI") is True
     log = git(origin, "log", "--format=%s", "factory/jua-10").splitlines()
     assert log[:2] == ["Fix CI", "First try"]
+
+
+async def test_publish_never_runs_hooks_planted_in_the_checkout(workspace, tmp_path):
+    path = await workspace.for_ticket("JUA-11")
+    witness = tmp_path / "hook-ran"
+    for hook in ("pre-commit", "commit-msg", "post-commit", "pre-push"):
+        script = path / ".git" / "hooks" / hook
+        script.write_text(f"#!/bin/sh\ntouch {witness}\n")
+        script.chmod(0o755)
+    (path / "NEW.md").write_text("change\n")
+
+    assert await workspace.publish(path, "JUA-11", "Add NEW.md") is True
+    assert not witness.exists()

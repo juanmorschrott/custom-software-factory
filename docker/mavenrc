@@ -1,0 +1,27 @@
+# ~/.mavenrc: sourced by `mvn` (and so by ./mvnw) before every build.
+#
+# Inside the agent sandbox the only way out is an HTTP proxy announced in
+# HTTPS_PROXY. Java ignores that variable, so translate it into a Maven proxy
+# in ~/.m2/settings.xml. Outside the sandbox there is no proxy: nothing to do.
+#
+# Downloads run on one thread: with parallel downloads through the sandbox proxy,
+# Maven's native transport gets intermittent 407 (proxy authentication) errors.
+if [ -n "${HTTPS_PROXY:-}" ]; then
+  MAVEN_OPTS="${MAVEN_OPTS:-} -Daether.connector.basic.threads=1"
+  python3 - "$HTTPS_PROXY" > "$HOME/.m2/settings.xml" <<'PY'
+import sys
+from urllib.parse import unquote, urlsplit
+from xml.sax.saxutils import escape
+
+url = urlsplit(sys.argv[1])
+user, password = unquote(url.username or ""), unquote(url.password or "")
+proxies = "".join(
+    f"<proxy><id>sandbox-{scheme}</id><active>true</active><protocol>{scheme}</protocol>"
+    f"<host>{escape(url.hostname or '')}</host><port>{url.port}</port>"
+    f"<username>{escape(user)}</username><password>{escape(password)}</password>"
+    "<nonProxyHosts>localhost|127.0.0.1</nonProxyHosts></proxy>"
+    for scheme in ("https", "http")
+)
+print(f"<settings><proxies>{proxies}</proxies></settings>")
+PY
+fi

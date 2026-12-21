@@ -20,6 +20,9 @@ from pathlib import Path
 from factory.config import TargetConfig
 
 AUTHOR = ["-c", "user.name=Software Factory", "-c", "user.email=software-factory@users.noreply"]
+# Agents edit the checkout and the factory then runs git in it, outside the
+# sandbox. Never execute anything from the checkout: no hooks, no fsmonitor.
+SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
 
 
 class GitError(RuntimeError):
@@ -114,7 +117,7 @@ class Workspace:
             basic = base64.b64encode(f"x-access-token:{self._token}".encode()).decode()
             prefix = ["-c", f"http.https://github.com/.extraheader=AUTHORIZATION: basic {basic}"]
         proc = await asyncio.create_subprocess_exec(
-            "git", *prefix, *args,
+            "git", *SAFE, *prefix, *args,
             cwd=cwd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,

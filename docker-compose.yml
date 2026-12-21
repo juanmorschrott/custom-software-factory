@@ -21,6 +21,10 @@ services:
   # Polling loop + state machine + agents (Claude Agent SDK).
   orchestrator:
     build: .
+    # Docker's default seccomp profile plus the namespace syscalls bubblewrap
+    # needs to sandbox the implementer's shell commands (see config.yaml: sandbox).
+    security_opt:
+      - seccomp=docker/seccomp-agent-sandbox.json
     env_file: .env
     environment:
       DATABASE_URL: postgresql://factory:factory@postgres:5432/factory

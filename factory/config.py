@@ -62,6 +62,22 @@ class CiConfig(BaseModel):
     )
 
 
+class SandboxConfig(BaseModel):
+    """OS-level sandbox (bubblewrap) for the implementer's shell commands.
+
+    Commands see their own process tree, no credentials, and only the listed
+    hosts: package registries, never GitHub. The factory pushes, not the agent.
+    """
+
+    enabled: bool = True
+    allowed_domains: list[str] = Field(
+        default_factory=list, description="Hosts shell commands may reach, e.g. registries"
+    )
+    writable_paths: list[str] = Field(
+        default_factory=list, description="Writable besides the checkout, e.g. ~/.m2 caches"
+    )
+
+
 class AgentConfig(BaseModel):
     model: str = "claude-sonnet-5-5"
     max_turns: int = 10
@@ -73,6 +89,7 @@ class FactoryConfig(BaseModel):
     tracker: TrackerConfig
     target: TargetConfig
     ci: CiConfig = Field(default_factory=CiConfig)
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
     agents: dict[str, AgentConfig] = Field(default_factory=dict)
     database_url: str | None = None
 

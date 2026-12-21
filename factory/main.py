@@ -55,7 +55,14 @@ async def _run(once: bool) -> None:
         tracker=tracker,
         store=store,
         triage=_triage_fn(config, tracker, workspace),
-        delivery=Delivery(workspace, github, config.agent("implementer"), tracker.name, config.ci),
+        delivery=Delivery(
+            workspace,
+            github,
+            config.agent("implementer"),
+            tracker.name,
+            ci=config.ci,
+            sandbox=config.sandbox,
+        ),
         poll_interval=config.poll_interval_seconds,
         max_ci_fixes=config.ci.max_fix_attempts,
     )
@@ -103,7 +110,7 @@ async def _try(agent: str, title: str, body: str, spec: str | None) -> None:
             comments.append(Comment(author="factory", body=body, created_at=datetime.now(UTC)))
         checkout = await workspace.for_ticket(ticket.id)
         result, run = await run_implementer(
-            config.agent("implementer"), checkout, tracker.name, ticket, comments
+            config.agent("implementer"), config.sandbox, checkout, tracker.name, ticket, comments
         )
         print(json.dumps(result.model_dump(), indent=2))
         print(f"\nChanges left in {checkout} (git -C {checkout} diff)")

@@ -8,8 +8,13 @@ from typing import Literal
 from claude_agent_sdk import ClaudeAgentOptions
 from pydantic import BaseModel, Field
 
-from factory.agents.runner import format_thread, run_structured, workspace_guard
-from factory.config import AgentConfig
+from factory.agents.runner import (
+    format_thread,
+    run_structured,
+    sandbox_settings,
+    workspace_guard,
+)
+from factory.config import AgentConfig, SandboxConfig
 from factory.models import Comment, Ticket
 from factory.store import AgentRun
 
@@ -71,8 +76,27 @@ ticket (flaky infrastructure, a defect already on the base branch).
 """
 
 
+def implementer_options(
+    config: AgentConfig, checkout: Path, sandbox: SandboxConfig
+) -> ClaudeAgentOptions:
+    """Tools and guard rails of the implementer (also used by scripts/sandbox_probe.py)."""
+    tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
+    return ClaudeAgentOptions(
+        system_prompt=SYSTEM_PROMPT,
+        model=config.model,
+        cwd=str(checkout),
+        tools=tools,
+        allowed_tools=tools,
+        hooks=workspace_guard(checkout),
+        sandbox=sandbox_settings(sandbox, checkout),
+        max_turns=config.max_turns,
+        max_budget_usd=config.max_budget_usd,
+    )
+
+
 async def run_implementer(
     config: AgentConfig,
+    sandbox: SandboxConfig,
     checkout: Path,
     tracker_name: str,
     ticket: Ticket,
@@ -80,17 +104,7 @@ async def run_implementer(
     ci_failures: str | None = None,
 ) -> tuple[ImplementationResult, AgentRun]:
     """Implement the ticket, or, given `ci_failures`, fix the existing branch."""
-    tools = ["Read", "Write", "Edit", "Glob", "Grep", "Bash"]
-    options = ClaudeAgentOptions(
-        system_prompt=SYSTEM_PROMPT,
-        model=config.model,
-        cwd=str(checkout),
-        tools=tools,
-        allowed_tools=tools,
-        hooks=workspace_guard(checkout),
-        max_turns=config.max_turns,
-        max_budget_usd=config.max_budget_usd,
-    )
+    options = implementer_options(config, checkout, sandbox)
     return await run_structured(
         agent="ci-fixer" if ci_failures else "implementer",
         tracker=tracker_name,
