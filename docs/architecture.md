@@ -5,26 +5,7 @@ when it needs judgement. Everything else is plain, deterministic code.
 
 ## Components
 
-```mermaid
-flowchart LR
-    T[("Linear / Jira")]
-    G[("GitHub<br/>target repo + CI")]
-    subgraph container["Factory container"]
-        O["Orchestrator<br/>state machine"]
-        TR["Triage agent"]
-        IM["Implementer agent"]
-        W["Workspaces<br/>git checkouts"]
-    end
-    DB[("Postgres")]
-
-    O <-- "poll, comment, move" --> T
-    O -- "ticket + repo snapshot" --> TR
-    O -- "approved spec + checkout" --> IM
-    TR & IM -. "read / edit" .-> W
-    O -- "clone, push, open PR" --> G
-    G -- "check runs, job logs" --> O
-    O -- "runs, transitions" --> DB
-```
+The overview diagram is in the [README](../README.md#architecture). Paths are under `factory/`.
 
 | Module | Role |
 |---|---|
@@ -37,6 +18,8 @@ flowchart LR
 | `github.py` | Pull requests, check runs and job logs (REST). |
 | `trackers/` | `TrackerAdapter` protocol; Linear (GraphQL) and Jira Cloud (REST). |
 | `store.py` | Postgres history: every agent run (with its cost) and every transition. |
+| `config.py`, `models.py` | Loads `config.yaml`; the types everything else shares. |
+| `tools/` | The read-only tracker tools of the triage agent. |
 
 ## A ticket's journey
 
@@ -68,8 +51,8 @@ sequenceDiagram
     O->>T: done
 ```
 
-The full state machine, including the paths for unclear tickets, blocked agents and
-closed pull requests, is in the [README](../README.md#ticket-lifecycle).
+The state machine, with the paths for unclear tickets, blocked agents and closed pull
+requests, is in the [README](../README.md#ticket-lifecycle).
 
 ## Where state lives
 
@@ -83,7 +66,8 @@ what it needs from the ticket itself:
 - **CI fix attempts** are counted from the factory's `CI fix attempt` comments since its
   last `pull request opened` comment, so the count survives a restart.
 
-Postgres is history only (costs, transitions). Wipe it and the factory carries on.
+Postgres is history only (costs, transitions): nothing is read back from it. It must be
+up, though: a step whose history cannot be written fails.
 
 ## Agents
 
@@ -107,6 +91,6 @@ orchestrator retries with backoff (3 attempts per process).
 |---|---|---|
 | Polling, not webhooks | No public endpoint needed; trivially restartable | Up to `poll_interval_seconds` of latency |
 | One ticket at a time, agent runs awaited inline | Predictable, easy to follow in the logs | No parallelism; a long implementation delays other tickets |
-| A fresh clone per ticket, not worktrees | Each run starts clean; nothing leaks between tickets | A clone per implementation (shallow, so cheap) |
+| A fresh clone per ticket, not worktrees | Each run starts clean; tickets share only `sandbox.writable_paths` | A clone per implementation (shallow, so cheap) |
 | CI as the verifier | It runs everything, including what the agent cannot (Testcontainers) | A fix loop takes as long as CI |
 | Tracker as the only durable state | Restart-safe without migrations or sync logic | State is spread over labels and comments |

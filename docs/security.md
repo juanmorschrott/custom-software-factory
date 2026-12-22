@@ -15,7 +15,7 @@ What an attacker would want, and what stops it:
 | Push code or exfiltrate data over the network | Sandbox network allowlist (registries only, never GitHub) |
 | Run code later with the factory's privileges | Read-only `.git`; factory git without hooks or fsmonitor |
 | Leak a secret through the pull request | gitleaks on the diff before every push |
-| Change the factory or the host | Guard hook and sandbox: writes only inside the checkout |
+| Change the factory or the host | Guard hook and sandbox: writes only to the checkout, build caches and `/tmp` |
 | Reconfigure the agent from the target repo | Repository settings and hooks are never loaded |
 
 Out of scope for this MVP: a malicious *human* approver, and isolation between
@@ -33,7 +33,7 @@ The factory only configures it; the SDK builds a command like this for each call
 ```
 bwrap --ro-bind / /                                everything read-only
       --bind <checkout> <checkout>                 the checkout writable, in place (no copy)
-      --bind ~/.m2 ~/.m2  --bind ~/.npm ~/.npm     build caches writable
+      --bind ~/.m2 ~/.m2  --bind /tmp /tmp  …      sandbox.writable_paths: build caches, /tmp
       --ro-bind <checkout>/.git <checkout>/.git    .git read-only again
       --unsetenv ANTHROPIC_API_KEY
       --unshare-net                                no network of its own…
@@ -114,5 +114,7 @@ half a cent.
   understand a shell; the sandbox is the boundary.
 - **The agent and the orchestrator share a container.** The sandbox separates them;
   a disposable container per run would separate them further.
+- **Tickets share the build caches and `/tmp`.** A hostile run could leave a poisoned
+  dependency for the next one, which would still run inside the sandbox.
 - **The proxy allowlist is per domain.** Anything published to an allowed registry is
   reachable, which is inherent to letting builds download dependencies.

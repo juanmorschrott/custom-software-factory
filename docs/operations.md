@@ -2,19 +2,21 @@
 
 ## Run it
 
-```bash
-cp .env.example .env                                         # keys and tokens
-docker compose run --rm orchestrator factory setup --fix     # check the tracker, create labels
-docker compose up -d --build
-docker compose logs -f orchestrator
-```
+The [README](../README.md#quick-start) has the first start. The commands:
 
 | Command | What it does |
 |---|---|
 | `factory run` | Poll forever (the container's default) |
 | `factory once` | One polling cycle, then exit |
-| `factory setup [--fix]` | Check that states and labels exist in the tracker; `--fix` creates the labels |
-| `factory try triage\|implement --title … [--body …] [--spec FILE]` | Run one agent offline: no tracker writes, no push. Run `implement` in the container (it needs the sandbox). |
+| `factory setup [--fix]` | Check that the mapped states and labels exist in the tracker; `--fix` creates the labels (Linear) |
+| `factory try triage\|implement --title … [--body …] [--spec FILE]` | Run one agent offline: no tracker writes, no push |
+
+`factory try implement` needs the sandbox, so run it in the container. The checkout is left
+for inspection in the `workspaces` volume (in `.workspaces/` when run outside it):
+
+```bash
+docker compose run --rm orchestrator factory try implement --title "Add a health endpoint"
+```
 
 ### Credentials (`.env`)
 
@@ -38,22 +40,26 @@ docker compose logs -f orchestrator
 
 ## Configuration
 
-`config.yaml`, with `${VAR}` read from the environment:
+`config.yaml`, with `${VAR}` read from the environment. Mind the spelling: unknown keys are
+ignored, and the default applies.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `poll_interval_seconds` | 15 | Time between polls |
 | `tracker.kind` | | `linear` or `jira` |
 | `tracker.trigger_label` | `factory` | Only tickets with this label enter the factory |
-| `tracker.states.<state>` | | Workflow state name, or `label:<name>`, for each factory state |
-| `target.repo`, `target.base_branch` | `main` | The GitHub repository and branch to work on |
+| `tracker.states.<state>` | | Workflow state name, or `label:<name>`. Map every state in the example: a missing one only fails when a ticket gets there |
+| `target.repo` | | The GitHub repository to work on, `owner/name` |
+| `target.base_branch` | `main` | The branch pull requests go to |
+| `target.github_token` | | See `GITHUB_TOKEN` above |
+| `target.workspaces` | `.workspaces` | Where checkouts are kept |
 | `ci.wait` | `true` | Hand over to review only when CI is green |
 | `ci.max_fix_attempts` | 2 | Implementer runs on red CI before a human takes over |
 | `ci.no_checks_grace_seconds` | 120 | No checks after this long: treat the repo as having no CI |
 | `sandbox.enabled` | `true` | OS sandbox for the implementer's shell commands |
 | `sandbox.allowed_domains` | | Hosts shell commands may reach: package registries |
 | `sandbox.writable_paths` | | Writable besides the checkout: build caches, `/tmp` |
-| `agents.<name>.model`, `max_turns`, `max_budget_usd` | | Per-agent model and limits |
+| `agents.<name>` | | For `triage` and `implementer`: `model` (`claude-sonnet-5-5`), `max_turns` (10), `max_budget_usd` (0.50) |
 
 ## Supported projects
 
@@ -99,5 +105,5 @@ docker compose exec postgres psql -U factory -c "
 | Comment "failed 3 times on this ticket" | Repeated errors (API, git, budget). Check `docker compose logs orchestrator`, fix, restart the orchestrator. |
 | Implementer fails with a sandbox error | bubblewrap cannot start: run in the container, with the seccomp profile from `docker-compose.yml`. |
 | Builds fail only inside the sandbox | A registry is missing from `sandbox.allowed_domains`, a cache from `sandbox.writable_paths`, or the tool ignores `HTTPS_PROXY` (as Java does: see `docker/mavenrc`). |
-| "gitleaks found possible secrets" | Nothing was pushed. Inspect the checkout under `/workspaces/tickets/`. A false positive (a test fixture that looks like a key) needs a human: push the branch by hand, or reword the ticket and approve it again. |
+| "gitleaks found possible secrets" | Nothing was pushed. Inspect the checkout under `/workspaces/tickets/`. A false positive (a test fixture that looks like a key) needs a human: push the branch by hand, or say in a comment how to avoid it and the ticket is triaged again. |
 | `factory setup` reports missing states | Create them in the tracker, or map those factory states to labels. |

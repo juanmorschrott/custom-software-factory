@@ -6,7 +6,7 @@ Guidance for AI agents (and humans) changing this repository.
 
 A minimal AI software factory in Python 3.12: a polling orchestrator moves tickets
 (Linear or Jira) through triage, human approval, implementation, CI and review.
-Agents run on the Claude Agent SDK. See README.md for the architecture.
+Agents run on the Claude Agent SDK. See docs/architecture.md.
 
 ## Rules
 
@@ -24,14 +24,15 @@ Agents run on the Claude Agent SDK. See README.md for the architecture.
 
 ## Layout
 
+The modules of `factory/` are described in [docs/architecture.md](docs/architecture.md#components).
+Besides them:
+
 | Path | What |
 |---|---|
-| `factory/orchestrator.py` | State machine, polling loop, comment rendering |
-| `factory/agents/` | Triage and implementer agents, shared runner and guard rails |
-| `factory/delivery.py` | Implement, publish, open PR, CI status, CI fixes |
-| `factory/workspace.py`, `factory/github.py` | Git checkouts; GitHub REST client |
-| `factory/trackers/` | Linear (GraphQL), Jira Cloud (REST), offline tracker |
 | `tests/` | Fakes for trackers, agents and delivery; local git; no network |
+| `scripts/sandbox_probe.py` | Attacks the sandbox with a live agent |
+| `docker/` | Seccomp profile for the sandbox; Maven proxy bridge |
+| `docs/` | Architecture, security, operations. Update them with the code |
 
 ## Checks
 
@@ -48,8 +49,8 @@ uv run pytest --cov         # fails under 80% coverage
 uv run pip-audit --skip-editable
 ```
 
-`uv run pre-commit install` runs the same checks, plus gitleaks and hadolint, on
-every commit.
+`uv run pre-commit install` runs them on every commit, except pytest and pip-audit, and
+adds gitleaks and hadolint.
 
 ## Conventions
 
@@ -57,7 +58,8 @@ every commit.
   dicts past the HTTP boundary.
 - New behaviour comes with tests. Tests use the fakes in `tests/fakes.py` and never
   call real APIs or agents.
-- `except Exception` only at loop boundaries, with a `noqa: BLE001` that says why.
+- `except Exception` only to keep the loop alive, to undo and re-raise, or to report an
+  error in the CLI. When ruff asks for a `noqa: BLE001`, say why.
 - Cyclomatic complexity of 10 at most per function (ruff C90, xenon): split a
   function rather than raise the limit.
 - No dead code: vulture runs in CI. Delete what nothing reads.
