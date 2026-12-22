@@ -109,6 +109,7 @@ async def test_success_without_changes_is_blocked(agent):
     impl = await delivery(FakeWorkspace(changed=False)).implement(TICKET, [])
     assert impl.pr_url is None and impl.result.status == "blocked"
     assert "changed no files" in impl.result.blocked_reason
+    assert impl.run.output == impl.result.model_dump()  # the history says blocked too
 
 
 async def test_a_secret_in_the_diff_blocks_the_delivery(agent):
@@ -120,6 +121,7 @@ async def test_a_secret_in_the_diff_blocks_the_delivery(agent):
     assert impl.pr_url is None and impl.result.status == "blocked"
     assert "Nothing was pushed" in impl.result.blocked_reason
     assert "github-pat in app.py" in impl.result.blocked_reason
+    assert impl.run.output == impl.result.model_dump()
     assert github.opened == []
 
 

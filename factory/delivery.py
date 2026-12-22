@@ -103,16 +103,14 @@ class Delivery:
         try:
             published = await self._workspace.publish(checkout, ticket.id, message)
         except SecretInDiff as leak:
-            result.status = "blocked"
-            result.blocked_reason = (
+            reason = (
                 "Nothing was pushed: gitleaks found possible secrets in the changes "
                 f"({', '.join(leak.findings)}). A human should check the checkout."
             )
-            return Implementation(result, run)
+            return _blocked(result, run, reason)
         if not published:
-            result.status = "blocked"
-            result.blocked_reason = "The implementer reported success but changed no files."
-            return Implementation(result, run)
+            reason = "The implementer reported success but changed no files."
+            return _blocked(result, run, reason)
 
         pr_url = await self._github.open_pull_request(
             branch=branch_name(ticket.id),
@@ -121,6 +119,13 @@ class Delivery:
             body=render_pr_body(ticket, result),
         )
         return Implementation(result, run, pr_url)
+
+
+def _blocked(result: ImplementationResult, run: AgentRun, reason: str) -> Implementation:
+    """The agent said "done", but the factory did not publish it: record that instead."""
+    result = result.model_copy(update={"status": "blocked", "blocked_reason": reason})
+    run.output = result.model_dump()
+    return Implementation(result, run)
 
 
 def pr_title(ticket: Ticket, result: ImplementationResult) -> str:
