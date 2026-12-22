@@ -83,7 +83,14 @@ class JiraTracker:
         )
 
     async def transition(self, ticket_id: str, state: FactoryState) -> None:
+        """Change the status, then the labels: they are separate calls in Jira.
+
+        If the first one fails, the ticket keeps its labels and so its factory state.
+        The other way round, it would lose `factory-approved` and look new.
+        """
         target = self._mapping.target(state)
+        if target.workflow_state:
+            await self._set_status(ticket_id, target.workflow_state)
 
         label_ops = [{"remove": name} for name in sorted(target.remove_labels)]
         if target.add_label:
@@ -93,21 +100,25 @@ class JiraTracker:
                 "PUT", f"/rest/api/3/issue/{ticket_id}", json={"update": {"labels": label_ops}}
             )
 
-        if target.workflow_state:
-            data = await self._call("GET", f"/rest/api/3/issue/{ticket_id}/transitions")
-            wanted = target.workflow_state.casefold()
-            match = [t for t in data.get("transitions", []) if t["to"]["name"].casefold() == wanted]
-            if not match:
-                available = [t["to"]["name"] for t in data.get("transitions", [])]
-                raise JiraError(
-                    f"{ticket_id}: no transition to '{target.workflow_state}' from its current "
-                    f"status (available: {available})"
-                )
-            await self._call(
-                "POST",
-                f"/rest/api/3/issue/{ticket_id}/transitions",
-                json={"transition": {"id": match[0]["id"]}},
+    async def _set_status(self, ticket_id: str, status: str) -> None:
+        path = f"/rest/api/3/issue/{ticket_id}/transitions"
+        transitions = (await self._call("GET", path)).get("transitions", [])
+        wanted = status.casefold()
+        match = [t for t in transitions if t["to"]["name"].casefold() == wanted]
+        if match:
+            await self._call("POST", path, json={"transition": {"id": match[0]["id"]}})
+        elif (await self._status(ticket_id)).casefold() != wanted:
+            available = [t["to"]["name"] for t in transitions]
+            raise JiraError(
+                f"{ticket_id}: no transition to '{status}' from its current status "
+                f"(available: {available})"
             )
+
+    async def _status(self, ticket_id: str) -> str:
+        path = f"/rest/api/3/issue/{ticket_id}"
+        data = await self._call("GET", path, params={"fields": "status"})
+        name: str = data["fields"]["status"]["name"]
+        return name
 
     # --- setup ---------------------------------------------------------------
 

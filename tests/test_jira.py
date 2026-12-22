@@ -90,19 +90,40 @@ async def test_transition_to_workflow_state_uses_matching_transition(states):
         return httpx.Response(204)
 
     await tracker(handler, states).transition("ENG-1", FactoryState.IN_PROGRESS)
-    post = calls[-1]
+    assert [c.method for c in calls] == ["GET", "POST", "PUT"]  # labels only once it has moved
+    post = calls[1]
     assert post.url.path == "/rest/api/3/issue/ENG-1/transitions"
     assert json.loads(post.content) == {"transition": {"id": "11"}}
 
 
-async def test_missing_transition_is_a_clear_error(states):
+def only_done_from(status, methods):
+    """A Jira issue in `status`, from which the workflow only leads to Done."""
+
     def handler(request):
-        if request.method == "GET":
+        methods.append(request.method)
+        if request.url.path.endswith("/transitions"):
             return httpx.Response(200, json={"transitions": [{"id": "31", "to": {"name": "Done"}}]})
+        if request.method == "GET":
+            return httpx.Response(200, json=issue("factory", "factory-approved", status=status))
         return httpx.Response(204)
 
+    return handler
+
+
+async def test_missing_transition_is_a_clear_error_and_keeps_the_labels(states):
+    methods = []
+    jira = tracker(only_done_from("To Do", methods), states)
     with pytest.raises(JiraError, match="no transition to 'In Progress'"):
-        await tracker(handler, states).transition("ENG-1", FactoryState.IN_PROGRESS)
+        await jira.transition("ENG-1", FactoryState.IN_PROGRESS)
+    assert "PUT" not in methods  # without factory-approved, the human's approval is lost
+
+
+async def test_an_issue_already_in_the_status_only_changes_labels(states):
+    """A retry: Jira offers no transition from a status to itself."""
+    methods = []
+    jira = tracker(only_done_from("In Progress", methods), states)
+    await jira.transition("ENG-1", FactoryState.IN_PROGRESS)
+    assert "PUT" in methods and "POST" not in methods
 
 
 async def test_comments_are_posted_as_wiki_markup_via_v2(states):
