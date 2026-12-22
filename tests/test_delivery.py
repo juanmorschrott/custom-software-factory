@@ -4,11 +4,11 @@ from typing import cast
 import pytest
 
 from factory.config import AgentConfig, CiConfig
-from factory.delivery import Delivery, pr_title, render_failures
+from factory.delivery import Delivery, PublishFailed, pr_title, render_failures
 from factory.github import CiStatus, FailedCheck, GitHub, PullRequest
 from factory.models import Ticket
 from factory.secret_scan import SecretInDiff
-from factory.workspace import Workspace
+from factory.workspace import GitError, Workspace
 from tests.fakes import PR_URL, implementation
 
 TICKET = Ticket(id="JUA-9", title="Add pagination", url="https://linear.app/x/JUA-9")
@@ -127,6 +127,19 @@ async def test_publishing_needs_a_github_token(agent):
     agent("done")
     with pytest.raises(RuntimeError, match="github_token"):
         await delivery(no_github=True).implement(TICKET, [])
+
+
+async def test_a_failed_push_keeps_the_paid_run(agent):
+    agent("done")
+
+    class NoPush(FakeWorkspace):
+        async def publish(self, path, ticket_id, message):
+            raise GitError("git push failed")
+
+    with pytest.raises(PublishFailed, match="git push failed") as failed:
+        await delivery(NoPush()).implement(TICKET, [])
+    assert failed.value.run.agent == "implementer"
+    assert "git push failed" in (failed.value.run.error or "")
 
 
 async def test_fix_works_on_the_existing_branch_with_the_failures(agent):

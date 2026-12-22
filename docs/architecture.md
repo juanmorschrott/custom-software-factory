@@ -66,8 +66,8 @@ what it needs from the ticket itself:
 - **CI fix attempts** are counted from the factory's `CI fix attempt` comments since its
   last `pull request opened` comment, so the count survives a restart.
 
-Postgres is history only (costs, transitions): nothing is read back from it. It must be
-up, though: a step whose history cannot be written fails.
+Postgres is history only (costs, transitions): nothing is read back from it. The factory
+needs it to start; if it goes down later, what cannot be recorded is logged and work goes on.
 
 ## Agents
 
@@ -82,8 +82,8 @@ Each agent is a Claude Agent SDK run with:
   reconfigure the agent that works on it.
 
 Agents never commit, push, comment or move tickets. If a run fails (no result, budget
-spent, output that breaks the schema), it is still recorded with its cost, and the
-orchestrator retries with backoff (3 attempts per process).
+spent, output that breaks the schema) or its work cannot be published, it is still
+recorded with its cost, and the orchestrator retries with backoff (3 attempts per process).
 
 ## Design decisions
 

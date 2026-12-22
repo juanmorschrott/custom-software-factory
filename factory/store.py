@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, LiteralString, Protocol
 
 import psycopg
 
@@ -81,18 +81,29 @@ class MemoryStore:
         pass
 
 
+async def _connect(url: str) -> psycopg.AsyncConnection[Any]:
+    conn = await psycopg.AsyncConnection.connect(url, autocommit=True, connect_timeout=10)
+    await conn.execute(SCHEMA)
+    return conn
+
+
 class PostgresStore:
-    def __init__(self, conn: psycopg.AsyncConnection[Any]):
+    """Needs the database to start; after that, writes are best effort.
+
+    This is only history: a database that goes away is logged, never raised, so it
+    cannot fail a ticket nor repeat a paid agent run.
+    """
+
+    def __init__(self, url: str, conn: psycopg.AsyncConnection[Any]):
+        self._url = url
         self._conn = conn
 
     @classmethod
     async def connect(cls, url: str) -> PostgresStore:
-        conn = await psycopg.AsyncConnection.connect(url, autocommit=True)
-        await conn.execute(SCHEMA)
-        return cls(conn)
+        return cls(url, await _connect(url))
 
     async def record_run(self, run: AgentRun) -> None:
-        await self._conn.execute(
+        await self._write(
             "INSERT INTO agent_runs (tracker, ticket_id, agent, ok, cost_usd, num_turns,"
             " duration_ms, output, error) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
@@ -111,7 +122,7 @@ class PostgresStore:
     async def record_transition(
         self, tracker: str, ticket_id: str, src: FactoryState, dst: FactoryState, note: str = ""
     ) -> None:
-        await self._conn.execute(
+        await self._write(
             "INSERT INTO ticket_events (tracker, ticket_id, from_state, to_state, note)"
             " VALUES (%s, %s, %s, %s, %s)",
             (tracker, ticket_id, str(src), str(dst), note),
@@ -119,6 +130,17 @@ class PostgresStore:
 
     async def aclose(self) -> None:
         await self._conn.close()
+
+    async def _write(self, sql: LiteralString, params: tuple[object, ...]) -> None:
+        try:
+            try:
+                await self._conn.execute(sql, params)
+            except psycopg.OperationalError:  # connection lost: reopen it and try once more
+                await self._conn.close()
+                self._conn = await _connect(self._url)
+                await self._conn.execute(sql, params)
+        except psycopg.Error as exc:
+            log.warning("history not recorded: %s", exc)
 
 
 async def open_store(database_url: str | None) -> Store:

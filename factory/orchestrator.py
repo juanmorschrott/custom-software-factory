@@ -28,7 +28,7 @@ from typing import Protocol
 
 from factory.agents.runner import AgentFailed
 from factory.agents.triage import TriageResult
-from factory.delivery import Implementation
+from factory.delivery import Implementation, PublishFailed
 from factory.github import CiStatus, PullRequest
 from factory.models import Comment, FactoryState, Ticket
 from factory.store import AgentRun, Store
@@ -225,8 +225,7 @@ class Orchestrator:
         return failures.count < MAX_ATTEMPTS and time.monotonic() >= failures.retry_at
 
     async def _record_failure(self, ticket: Ticket, exc: Exception) -> None:
-        if isinstance(exc, AgentFailed):
-            await self.store.record_run(exc.run)  # a failed run still costs money
+        # Count first: whatever fails below, the ticket must not skip its backoff.
         failures = self._failures.setdefault(ticket.id, _Failures())
         failures.count += 1
         failures.retry_at = time.monotonic() + BACKOFF_SECONDS * failures.count
@@ -237,6 +236,8 @@ class Orchestrator:
             failures.count,
             MAX_ATTEMPTS,
         )
+        if isinstance(exc, AgentFailed | PublishFailed):
+            await self.store.record_run(exc.run)  # a failed attempt still costs money
         if failures.count == MAX_ATTEMPTS:
             await self.tracker.comment(
                 ticket.id,

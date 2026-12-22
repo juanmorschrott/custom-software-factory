@@ -1,4 +1,7 @@
+import contextlib
+
 from factory.agents.runner import AgentFailed
+from factory.delivery import PublishFailed
 from factory.models import FactoryState, Ticket
 from factory.orchestrator import MARKER, MAX_ATTEMPTS, Orchestrator
 from factory.store import AgentRun, MemoryStore
@@ -204,3 +207,28 @@ async def test_a_failed_agent_run_is_recorded_with_its_cost():
     await orch.tick()
     assert store.runs == [failed]
     assert failed.error == "error_max_budget_usd"
+
+
+async def test_a_failure_counts_even_if_it_cannot_be_recorded():
+    """Otherwise a broken store means paying for the same agent on every poll, forever."""
+
+    class BrokenStore(MemoryStore):
+        async def record_run(self, run):
+            raise ConnectionError("database down")
+
+    failed = AgentRun(tracker="fake", ticket_id="1", agent="triage", ok=False, cost_usd=0.4)
+    orch, _, triage, _ = make(*[AgentFailed(failed, "boom")] * 5)
+    orch.store = BrokenStore()
+    for _ in range(5):
+        with contextlib.suppress(ConnectionError):
+            await orch.tick()
+    assert len(triage.calls) == 1  # the other polls fall inside the backoff
+
+
+async def test_a_run_whose_result_could_not_be_published_is_recorded():
+    run = AgentRun(tracker="fake", ticket_id="1", agent="implementer", ok=True, cost_usd=2.0)
+    delivery = FakeDelivery(PublishFailed(run, RuntimeError("git push failed")))
+    orch, tracker, _, store = make(state=FactoryState.APPROVED, delivery=delivery)
+    await orch.tick()
+    assert store.runs == [run]
+    assert tracker.tickets["1"].state == FactoryState.APPROVED

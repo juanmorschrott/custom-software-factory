@@ -25,6 +25,15 @@ class Implementation:
     pr_url: str | None = None
 
 
+class PublishFailed(RuntimeError):
+    """The agent did its work, but it could not be published. Carries the paid run."""
+
+    def __init__(self, run: AgentRun, cause: Exception):
+        super().__init__(f"could not publish: {type(cause).__name__}: {cause}")
+        run.error = str(self)[:2000]
+        self.run = run
+
+
 class Delivery:
     def __init__(
         self,
@@ -74,6 +83,15 @@ class Delivery:
         return await self._github.ci_status(pr.head_sha, self._ci.no_checks_grace_seconds)
 
     async def _deliver(
+        self, ticket: Ticket, checkout: Path, result: ImplementationResult, run: AgentRun
+    ) -> Implementation:
+        """Publish the result. The agent is already paid: a failure must carry its run."""
+        try:
+            return await self._publish(ticket, checkout, result, run)
+        except Exception as exc:
+            raise PublishFailed(run, exc) from exc
+
+    async def _publish(
         self, ticket: Ticket, checkout: Path, result: ImplementationResult, run: AgentRun
     ) -> Implementation:
         """Commit, push and open (or update) the PR, unless the agent was blocked."""
