@@ -1,0 +1,7 @@
+# Only what the Dockerfile copies: .env, .git and checkouts never reach the build.
+*
+!pyproject.toml
+!uv.lock
+!factory
+!docker/mavenrc
+**/__pycache__
