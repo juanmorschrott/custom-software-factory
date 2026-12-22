@@ -6,8 +6,7 @@ from factory.agents.implementer import ImplementationResult
 from factory.agents.triage import TriageResult
 from factory.delivery import Implementation
 from factory.github import CiStatus, FailedCheck, PrState, PullRequest
-from factory.models import Comment, FactoryState, Ticket
-from factory.store import AgentRun
+from factory.models import AgentRun, Comment, FactoryState, Ticket
 
 PR_URL = "https://github.com/o/r/pull/1"
 

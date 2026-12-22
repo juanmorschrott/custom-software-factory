@@ -1,10 +1,11 @@
 import contextlib
 
 from factory.agents.runner import AgentFailed
+from factory.comments import MARKER
 from factory.delivery import PublishFailed
-from factory.models import FactoryState, Ticket
-from factory.orchestrator import MARKER, MAX_ATTEMPTS, Orchestrator
-from factory.store import AgentRun, MemoryStore
+from factory.models import AgentRun, FactoryState, Ticket
+from factory.orchestrator import MAX_ATTEMPTS, Orchestrator
+from factory.store import MemoryStore
 from tests.fakes import (
     PR_URL,
     FakeDelivery,

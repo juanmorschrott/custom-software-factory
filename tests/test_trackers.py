@@ -1,8 +1,8 @@
 import json
 
+from factory.agents.tracker_tools import tracker_server, tracker_tools
 from factory.config import JiraConfig, LinearConfig, TrackerConfig
 from factory.models import FactoryState, Ticket
-from factory.tools.tracker_tools import tracker_server, tracker_tools
 from factory.trackers import build_tracker
 from factory.trackers.jira import JiraTracker
 from factory.trackers.linear import LinearTracker

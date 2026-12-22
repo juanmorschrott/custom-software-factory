@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -44,3 +46,18 @@ class Ticket(BaseModel):
     state: FactoryState = FactoryState.NEW
     url: str = ""
     author: str = ""
+
+
+@dataclass
+class AgentRun:
+    """One paid run of an agent, as the history records it."""
+
+    tracker: str
+    ticket_id: str
+    agent: str
+    ok: bool
+    cost_usd: float | None = None
+    num_turns: int | None = None
+    duration_ms: int | None = None
+    output: dict[str, Any] | None = None
+    error: str | None = None

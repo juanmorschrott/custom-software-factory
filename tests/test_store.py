@@ -1,8 +1,8 @@
 import psycopg
 import pytest
 
-from factory.models import FactoryState
-from factory.store import AgentRun, PostgresStore
+from factory.models import AgentRun, FactoryState
+from factory.store import PostgresStore
 
 RUN = AgentRun(tracker="fake", ticket_id="1", agent="triage", ok=True, output={"a": 1})
 

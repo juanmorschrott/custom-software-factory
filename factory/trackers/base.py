@@ -11,7 +11,7 @@ class TrackerAdapter(Protocol):
     """What the factory needs from a ticket tracker. Nothing more.
 
     The orchestrator only talks to this interface; agents get tools built on
-    top of it (see factory/tools/tracker_tools.py), never raw tracker access.
+    top of it (see factory/agents/tracker_tools.py), never raw tracker access.
     """
 
     name: str

@@ -15,7 +15,7 @@ Agents run on the Claude Agent SDK. See docs/architecture.md.
   Never give an agent a tool that writes to the tracker or GitHub.
 - **The tracker is the only durable state.** Anything the orchestrator must
   remember across restarts is read back from ticket state, labels or the factory's
-  own comments (see `MARKER`, `PR_OPENED`, `CI_FIX` in `orchestrator.py`).
+  own comments (see `MARKER`, `PR_OPENED`, `CI_FIX` in `comments.py`).
 - **Secrets never reach agents.** Add any new credential to `SCRUBBED_ENV` in
   `factory/agents/runner.py`, and never write tokens to a checkout.
 - **Tracker-agnostic core.** Tracker specifics live in `factory/trackers/` behind

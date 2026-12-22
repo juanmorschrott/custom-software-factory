@@ -9,9 +9,11 @@ The overview diagram is in the [README](../README.md#architecture). Paths are un
 
 | Module | Role |
 |---|---|
-| `orchestrator.py` | Polling loop and state machine. Decides every transition and writes every comment. |
+| `orchestrator.py` | Polling loop and state machine. Decides every transition and when to comment. |
+| `comments.py` | The text of the ticket comments, and what the orchestrator reads back from them. |
 | `agents/triage.py` | Reads the ticket and a read-only snapshot of the repo; returns a spec, questions, or a rejection. |
 | `agents/implementer.py` | Edits a fresh checkout and runs the project's checks; returns a summary. Also fixes red CI. |
+| `agents/tracker_tools.py` | The read-only tracker tools of the triage agent. |
 | `agents/runner.py` | What all agents share: structured output, guard hook, sandbox settings, scrubbed environment. |
 | `delivery.py` | Turns an implementation into a pull request, and reads its CI. |
 | `workspace.py`, `secret_scan.py` | Git checkouts, commits and pushes; gitleaks before every push. |
@@ -19,7 +21,6 @@ The overview diagram is in the [README](../README.md#architecture). Paths are un
 | `trackers/` | `TrackerAdapter` protocol; Linear (GraphQL) and Jira Cloud (REST). |
 | `store.py` | Postgres history: every agent run (with its cost) and every transition. |
 | `config.py`, `models.py` | Loads `config.yaml`; the types everything else shares. |
-| `tools/` | The read-only tracker tools of the triage agent. |
 
 ## A ticket's journey
 

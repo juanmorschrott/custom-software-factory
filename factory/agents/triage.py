@@ -9,10 +9,9 @@ from claude_agent_sdk import ClaudeAgentOptions
 from pydantic import BaseModel, Field
 
 from factory.agents.runner import format_thread, run_structured, workspace_guard
+from factory.agents.tracker_tools import tracker_server
 from factory.config import AgentConfig
-from factory.models import Comment, Ticket
-from factory.store import AgentRun
-from factory.tools.tracker_tools import tracker_server
+from factory.models import AgentRun, Comment, Ticket
 from factory.trackers.base import TrackerAdapter
 
 SYSTEM_PROMPT = """\

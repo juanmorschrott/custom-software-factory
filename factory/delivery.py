@@ -12,9 +12,8 @@ from pathlib import Path
 from factory.agents.implementer import ImplementationResult, run_implementer
 from factory.config import AgentConfig, CiConfig, SandboxConfig
 from factory.github import CiStatus, GitHub, PullRequest
-from factory.models import Comment, Ticket
+from factory.models import AgentRun, Comment, Ticket
 from factory.secret_scan import SecretInDiff
-from factory.store import AgentRun
 from factory.workspace import Workspace, branch_name
 
 

@@ -9,7 +9,7 @@ from typing import Any, LiteralString, Protocol
 
 import psycopg
 
-from factory.models import FactoryState
+from factory.models import AgentRun, FactoryState
 
 log = logging.getLogger(__name__)
 
@@ -37,19 +37,6 @@ CREATE TABLE IF NOT EXISTS ticket_events (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 """
-
-
-@dataclass
-class AgentRun:
-    tracker: str
-    ticket_id: str
-    agent: str
-    ok: bool
-    cost_usd: float | None = None
-    num_turns: int | None = None
-    duration_ms: int | None = None
-    output: dict[str, Any] | None = None
-    error: str | None = None
 
 
 class Store(Protocol):

@@ -56,7 +56,7 @@ packages = ["factory"]
 
 [[tool.mypy.overrides]]
 # The SDK's @tool decorator is untyped.
-module = "factory.tools.tracker_tools"
+module = "factory.agents.tracker_tools"
 disallow_untyped_decorators = false
 
 [tool.vulture]

@@ -15,8 +15,7 @@ from factory.agents.runner import (
     workspace_guard,
 )
 from factory.config import AgentConfig, SandboxConfig
-from factory.models import Comment, Ticket
-from factory.store import AgentRun
+from factory.models import AgentRun, Comment, Ticket
 
 SYSTEM_PROMPT = """\
 You are the implementer of an AI software factory. A fresh checkout of the target

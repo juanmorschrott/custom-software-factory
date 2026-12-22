@@ -20,8 +20,7 @@ from claude_agent_sdk.types import HookEvent, SandboxSettings
 from pydantic import BaseModel
 
 from factory.config import SandboxConfig
-from factory.models import Comment
-from factory.store import AgentRun
+from factory.models import AgentRun, Comment
 
 # Secrets the agent's process must not inherit. The Anthropic key stays: the
 # agent itself needs it. See "Security model" in the README.

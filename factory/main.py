@@ -20,12 +20,13 @@ from pathlib import Path
 
 from factory.agents.implementer import run_implementer
 from factory.agents.triage import TriageResult, run_triage
+from factory.comments import render_spec
 from factory.config import FactoryConfig, load_config
 from factory.delivery import Delivery
 from factory.github import GitHub
-from factory.models import Comment, Ticket
-from factory.orchestrator import Orchestrator, TriageFn, render_spec
-from factory.store import AgentRun, open_store
+from factory.models import AgentRun, Comment, Ticket
+from factory.orchestrator import Orchestrator, TriageFn
+from factory.store import open_store
 from factory.trackers import TrackerAdapter, build_tracker
 from factory.trackers.offline import OfflineTracker
 from factory.workspace import Workspace
