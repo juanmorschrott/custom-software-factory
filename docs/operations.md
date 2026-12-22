@@ -48,7 +48,7 @@ ignored, and the default applies.
 | `poll_interval_seconds` | 15 | Time between polls |
 | `tracker.kind` | | `linear` or `jira` |
 | `tracker.trigger_label` | `factory` | Only tickets with this label enter the factory |
-| `tracker.states.<state>` | | Workflow state name, or `label:<name>`. Map every state in the example: a missing one only fails when a ticket gets there |
+| `tracker.states.<state>` | | Workflow state name, or `label:<name>`. Every state but `new` needs one: the factory does not start without it |
 | `target.repo` | | The GitHub repository to work on, `owner/name` |
 | `target.base_branch` | `main` | The branch pull requests go to |
 | `target.github_token` | | See `GITHUB_TOKEN` above |

@@ -25,15 +25,20 @@ def test_most_advanced_label_wins(states):
 def test_target_label_state_swaps_labels_only(states):
     target = StateMapping(states).target(FactoryState.APPROVED)
     assert target.workflow_state is None and target.add_label == "factory-approved"
-    assert target.remove_labels == {"factory-needs-info", "factory-needs-approval"}
+    assert target.remove_labels == {
+        "factory-needs-info",
+        "factory-needs-approval",
+        "factory-in-review",
+    }
 
 
 def test_target_workflow_state_clears_all_status_labels(states):
     target = StateMapping(states).target(FactoryState.IN_PROGRESS)
     assert target.workflow_state == "In Progress" and target.add_label is None
-    assert len(target.remove_labels) == 3
+    assert len(target.remove_labels) == 4
 
 
 def test_unmapped_state_is_an_error(states):
+    del states[FactoryState.IN_REVIEW]
     with pytest.raises(ValueError, match="in_review"):
         StateMapping(states).target(FactoryState.IN_REVIEW)

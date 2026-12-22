@@ -3,13 +3,18 @@ from pydantic import ValidationError
 
 from factory.config import load_config
 
+STATES = (
+    "{needs_info: 'label:i', needs_approval: 'label:n', approved: 'label:a', "
+    "in_progress: Doing, in_review: 'label:r', done: Done, rejected: Canceled}"
+)
 
-def write(tmp_path, kind):
+
+def write(tmp_path, kind="linear", states=STATES):
     path = tmp_path / "config.yaml"
     path.write_text(f"""
 tracker:
   kind: {kind}
-  states: {{needs_approval: "label:x"}}
+  states: {states}
   linear: {{api_key: "${{LINEAR_API_KEY}}", team: ENG}}
   jira: {{url: "${{JIRA_URL}}", email: "${{JIRA_EMAIL}}", api_token: "t", project: ENG}}
 target: {{repo: acme/app, workspaces: "${{FACTORY_WORKSPACES}}"}}
@@ -31,6 +36,14 @@ def test_section_for_kind_is_required(tmp_path):
     path.write_text("tracker: {kind: jira, states: {}}")
     with pytest.raises(ValidationError, match=r"tracker\.jira is missing"):
         load_config(path)
+
+
+def test_every_factory_state_must_be_mapped(tmp_path, monkeypatch):
+    monkeypatch.setenv("LINEAR_API_KEY", "lin_api_abc")
+    path = write(tmp_path, states=STATES.replace("in_review: 'label:r', ", ""))
+    with pytest.raises(ValidationError, match=r"tracker\.states is missing: in_review") as error:
+        load_config(path)
+    assert "lin_api_abc" not in str(error.value)  # the message ends up in the logs
 
 
 def test_repo_config_yaml_loads(monkeypatch):

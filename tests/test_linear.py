@@ -151,4 +151,9 @@ async def test_setup_reports_missing_states_and_creates_labels_with_fix(states):
         "factory state to a label in config.yaml",
     ]
     created_names = [v["input"]["name"] for op, v in fake.calls if op == "CreateLabel"]
-    assert created_names == ["factory-approved", "factory-needs-approval", "factory-needs-info"]
+    assert created_names == [
+        "factory-approved",
+        "factory-in-review",
+        "factory-needs-approval",
+        "factory-needs-info",
+    ]

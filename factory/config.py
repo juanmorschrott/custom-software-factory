@@ -42,6 +42,14 @@ class TrackerConfig(BaseModel):
             raise ValueError(f"tracker.kind is '{self.kind}' but tracker.{self.kind} is missing")
         return self
 
+    @model_validator(mode="after")
+    def _every_state_is_mapped(self) -> TrackerConfig:
+        """Fail at startup, not when the first ticket gets to the state."""
+        missing = [s for s in FactoryState if s not in self.states and s != FactoryState.NEW]
+        if missing:
+            raise ValueError(f"tracker.states is missing: {', '.join(missing)}")
+        return self
+
 
 class TargetConfig(BaseModel):
     """The repository the factory works on. Any stack: it describes itself in AGENTS.md."""
@@ -84,7 +92,7 @@ class AgentConfig(BaseModel):
     max_budget_usd: float = 0.5
 
 
-class FactoryConfig(BaseModel):
+class FactoryConfig(BaseModel, hide_input_in_errors=True):  # the input holds credentials
     poll_interval_seconds: int = 15
     tracker: TrackerConfig
     target: TargetConfig

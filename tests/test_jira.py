@@ -69,7 +69,7 @@ async def test_transition_to_label_state_only_edits_labels(states):
     [put] = calls
     ops = json.loads(put.content)["update"]["labels"]
     assert {"add": "factory-approved"} in ops
-    assert {"remove": "factory-needs-approval"} in ops and len(ops) == 3
+    assert {"remove": "factory-needs-approval"} in ops and len(ops) == 4
 
 
 async def test_transition_to_workflow_state_uses_matching_transition(states):
