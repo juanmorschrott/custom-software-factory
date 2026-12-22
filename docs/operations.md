@@ -40,8 +40,8 @@ docker compose run --rm orchestrator factory try implement --title "Add a health
 
 ## Configuration
 
-`config.yaml`, with `${VAR}` read from the environment. Mind the spelling: unknown keys are
-ignored, and the default applies.
+`config.yaml`, with `${VAR}` read from the environment. It is checked at startup: an unknown
+key is an error.
 
 | Key | Default | Meaning |
 |---|---|---|

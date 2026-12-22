@@ -1,4 +1,7 @@
-"""Load config.yaml, expanding ${VAR} from the environment."""
+"""Load config.yaml, expanding ${VAR} from the environment.
+
+Every model forbids extra keys: a misspelled one is an error, not a silent default.
+"""
 
 from __future__ import annotations
 
@@ -14,21 +17,23 @@ from factory.models import FactoryState
 
 _VAR = re.compile(r"\$\{([A-Z0-9_]+)\}")
 
+AgentName = Literal["triage", "implementer"]
 
-class LinearConfig(BaseModel):
+
+class LinearConfig(BaseModel, extra="forbid"):
     api_key: str
     team: str = Field(description="Team key, e.g. ENG (the prefix of ENG-123)")
     api_url: str = "https://api.linear.app/graphql"
 
 
-class JiraConfig(BaseModel):
+class JiraConfig(BaseModel, extra="forbid"):
     url: str = Field(description="https://<your-site>.atlassian.net")
     email: str
     api_token: str
     project: str = Field(description="Project key, e.g. ENG")
 
 
-class TrackerConfig(BaseModel):
+class TrackerConfig(BaseModel, extra="forbid"):
     kind: Literal["linear", "jira"]
     trigger_label: str = "factory"
     # Factory state -> "Workflow State Name" or "label:<label name>" (see trackers/mapping.py)
@@ -51,7 +56,7 @@ class TrackerConfig(BaseModel):
         return self
 
 
-class TargetConfig(BaseModel):
+class TargetConfig(BaseModel, extra="forbid"):
     """The repository the factory works on. Any stack: it describes itself in AGENTS.md."""
 
     repo: str = Field(description="GitHub owner/name, e.g. acme/api")
@@ -60,7 +65,7 @@ class TargetConfig(BaseModel):
     workspaces: str = Field(default=".workspaces", description="Where checkouts are kept")
 
 
-class CiConfig(BaseModel):
+class CiConfig(BaseModel, extra="forbid"):
     """How the factory treats the pull request's CI before a human reviews it."""
 
     wait: bool = Field(default=True, description="Hand over to review only when CI is green")
@@ -70,7 +75,7 @@ class CiConfig(BaseModel):
     )
 
 
-class SandboxConfig(BaseModel):
+class SandboxConfig(BaseModel, extra="forbid"):
     """OS-level sandbox (bubblewrap) for the implementer's shell commands.
 
     Commands see their own process tree, no credentials, and only the listed
@@ -86,22 +91,23 @@ class SandboxConfig(BaseModel):
     )
 
 
-class AgentConfig(BaseModel):
+class AgentConfig(BaseModel, extra="forbid"):
     model: str = "claude-sonnet-5-5"
     max_turns: int = 10
     max_budget_usd: float = 0.5
 
 
-class FactoryConfig(BaseModel, hide_input_in_errors=True):  # the input holds credentials
+# hide_input_in_errors: the input holds credentials, and errors end up in the logs.
+class FactoryConfig(BaseModel, extra="forbid", hide_input_in_errors=True):
     poll_interval_seconds: int = 15
     tracker: TrackerConfig
     target: TargetConfig
     ci: CiConfig = Field(default_factory=CiConfig)
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
-    agents: dict[str, AgentConfig] = Field(default_factory=dict)
+    agents: dict[AgentName, AgentConfig] = Field(default_factory=dict)
     database_url: str | None = None
 
-    def agent(self, name: str) -> AgentConfig:
+    def agent(self, name: AgentName) -> AgentConfig:
         return self.agents.get(name, AgentConfig())
 
 

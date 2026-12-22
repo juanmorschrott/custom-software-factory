@@ -9,7 +9,7 @@ STATES = (
 )
 
 
-def write(tmp_path, kind="linear", states=STATES):
+def write(tmp_path, kind="linear", states=STATES, extra=""):
     path = tmp_path / "config.yaml"
     path.write_text(f"""
 tracker:
@@ -18,6 +18,7 @@ tracker:
   linear: {{api_key: "${{LINEAR_API_KEY}}", team: ENG}}
   jira: {{url: "${{JIRA_URL}}", email: "${{JIRA_EMAIL}}", api_token: "t", project: ENG}}
 target: {{repo: acme/app, workspaces: "${{FACTORY_WORKSPACES}}"}}
+{extra}
 """)
     return path
 
@@ -44,6 +45,21 @@ def test_every_factory_state_must_be_mapped(tmp_path, monkeypatch):
     with pytest.raises(ValidationError, match=r"tracker\.states is missing: in_review") as error:
         load_config(path)
     assert "lin_api_abc" not in str(error.value)  # the message ends up in the logs
+
+
+@pytest.mark.parametrize(
+    ("extra", "key"),
+    [
+        ("sandbx: {enabled: false}", "sandbx"),
+        ("ci: {max_fix_attempt: 5}", "ci.max_fix_attempt"),
+        ("agents: {implementor: {max_turns: 80}}", "agents.implementor"),
+        ("agents: {triage: {max_turn: 80}}", "agents.triage.max_turn"),
+    ],
+)
+def test_misspelled_keys_are_errors(tmp_path, extra, key):
+    with pytest.raises(ValidationError) as error:
+        load_config(write(tmp_path, extra=extra))
+    assert key in str(error.value)
 
 
 def test_repo_config_yaml_loads(monkeypatch):
