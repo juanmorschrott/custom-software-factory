@@ -142,3 +142,14 @@ async def test_a_fix_scans_only_its_own_commits(workspace, scanner):
     (path / "b.md").write_text("second\n")
     await workspace.publish(path, "JUA-13", "Fix")
     assert "b.md" in scanner.scanned[-1] and "a.md" not in scanner.scanned[-1]
+
+
+async def test_publish_accepts_files_that_are_not_utf8(workspace, scanner):
+    content = "greeting=mañana\n".encode("latin-1")
+    path = await workspace.for_ticket("JUA-14")
+    (path / "messages.properties").write_bytes(content)
+
+    assert await workspace.publish(path, "JUA-14", "Add messages") is True
+    assert "+greeting=ma" in scanner.scanned[0]  # scanned, not skipped
+    pushed = await workspace.for_fix("JUA-14")
+    assert (pushed / "messages.properties").read_bytes() == content  # byte for byte

@@ -129,4 +129,4 @@ class Workspace:
             stderr=asyncio.subprocess.STDOUT,
         )  # fmt: skip
         out, _ = await proc.communicate()
-        return proc.returncode or 0, out.decode()
+        return proc.returncode or 0, out.decode(errors="replace")
