@@ -4,11 +4,11 @@ version = "0.1.0"
 description = "AI software factory: tickets in, reviewed PRs out (Claude Agent SDK)."
 requires-python = ">=3.12"
 dependencies = [
-    "claude-agent-sdk>=0.2",
+    "claude-agent-sdk>=0.2.205",
     "httpx>=0.27",
     "pydantic>=2.7",
     "pyyaml>=6.0",
-    "psycopg[binary]>=3.3.10",
+    "psycopg[binary]>=3.3.11",
 ]
 
 [dependency-groups]
@@ -21,7 +21,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.6",
     "ty>=1.5.0",
-    "types-pyyaml>=6.0.12.20261220",
+    "types-pyyaml>=6.0.12.20261223",
     "vulture>=2.16",
     "xenon>=0.9.3",
 ]
